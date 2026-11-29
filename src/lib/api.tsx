@@ -1,0 +1,255 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useFirebase } from './firebaseProvider.tsx';
+import { useI18n } from './i18n.tsx';
+import type {
+  Course,
+  LeaveReason,
+  LiveStreamConfig,
+  NotificationItem,
+  PublicUser,
+  Role,
+  StudentGroup,
+  UstazSlot,
+} from '../shared/types.ts';
+
+let memoryToken: string | null = null;
+
+export function getStoredToken(): string | null {
+  return memoryToken;
+}
+
+export function setStoredToken(token: string | null): void {
+  memoryToken = token;
+}
+
+export function getClientLocalClock(): { localTime: string; localDate: string } {
+  const d = new Date();
+  const localTime = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return { localTime, localDate: `${y}-${m}-${day}` };
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { role?: Role } = {}
+): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (options.role) headers.set('x-active-role', options.role);
+
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+interface ToastItem {
+  id: string;
+  kind: 'success' | 'error';
+  message: string;
+}
+
+interface ToastCtx {
+  success: (msg: string) => void;
+  error: (msg: string) => void;
+}
+
+const ToastContext = createContext<ToastCtx | null>(null);
+
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+
+  const push = useCallback((kind: 'success' | 'error', message: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setItems((prev) => [...prev, { id, kind, message }]);
+    window.setTimeout(() => {
+      setItems((prev) => prev.filter((item) => item.id !== id));
+    }, 4200);
+  }, []);
+
+  const success = useCallback((msg: string) => push('success', msg), [push]);
+  const error = useCallback((msg: string) => push('error', msg), [push]);
+
+  const value = useMemo(() => ({ success, error }), [success, error]);
+
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed bottom-4 right-4 z-[100] flex max-w-sm flex-col gap-2"
+      >
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className={`pointer-events-auto rounded-xl border px-4 py-3 text-sm font-medium shadow-lift transition-all ${
+              item.kind === 'error'
+                ? 'border-destructive/30 bg-destructive text-destructive-foreground'
+                : 'border-primary/25 bg-card text-foreground'
+            }`}
+          >
+            {item.message}
+          </div>
+        ))}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export function useToast(): ToastCtx {
+  const ctx = useContext(ToastContext);
+  if (!ctx) throw new Error('useToast must be used inside ToastProvider');
+  return ctx;
+}
+
+export interface BootstrapData {
+  user: PublicUser;
+  people: PublicUser[];
+  groups: StudentGroup[];
+  courses: Course[];
+  leaveReasons: LeaveReason[];
+  ustazSlots?: UstazSlot[];
+  notifications: NotificationItem[];
+  counts: Record<string, number>;
+  liveStream?: LiveStreamConfig;
+  liveHostActive?: boolean;
+  liveHostMode?: 'camera' | 'screen' | 'audio';
+}
+
+interface AppDataCtx {
+  data: BootstrapData | null;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  nameOf: (id?: string | null) => string;
+}
+
+const AppDataContext = createContext<AppDataCtx | null>(null);
+
+export function AppDataProvider({
+  role,
+  children,
+}: {
+  role: Role;
+  children: React.ReactNode;
+}) {
+  const { firebaseUser, authReady } = useFirebase();
+  const { lang, t } = useI18n();
+  const toast = useToast();
+  const [data, setData] = useState<BootstrapData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const prevCountsRef = useRef<{ role: Role; unread: number; messages: number } | null>(null);
+  const uiRef = useRef({ lang, t, toast });
+  uiRef.current = { lang, t, toast };
+
+  const checkNewIncomingAlerts = useCallback(
+    (res: BootstrapData) => {
+      const nextUnread = res.counts.unread ?? 0;
+      const nextMessages = res.counts.messages ?? 0;
+      const prev = prevCountsRef.current;
+      if (prev && prev.role === role) {
+        if (nextUnread > prev.unread || nextMessages > prev.messages) {
+          const { lang: curLang, t: curT, toast: curToast } = uiRef.current;
+          const newest = res.notifications.find((n) => !n.is_read);
+          const msg = newest
+            ? curLang === 'en'
+              ? newest.title_en
+              : newest.title_am
+            : curT('newAlertReceived');
+          curToast.success(msg);
+        }
+      }
+      prevCountsRef.current = { role, unread: nextUnread, messages: nextMessages };
+    },
+    [role]
+  );
+
+  const refresh = useCallback(async () => {
+    try {
+      if (!getStoredToken()) {
+        if (!authReady) return;
+        if (firebaseUser) {
+          const idToken = await firebaseUser.getIdToken();
+          const { localTime, localDate } = getClientLocalClock();
+          const fbRes = await apiFetch<{ token: string; user: PublicUser }>('/api/auth/firebase', {
+            method: 'POST',
+            body: JSON.stringify({ idToken, role, localTime, localDate }),
+          });
+          setStoredToken(fbRes.token);
+        }
+      }
+      const res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
+      checkNewIncomingAlerts(res);
+      setData(res);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (authReady || getStoredToken()) {
+        setLoading(false);
+      }
+    }
+  }, [role, authReady, firebaseUser, checkNewIncomingAlerts]);
+
+  useEffect(() => {
+    prevCountsRef.current = null;
+    setLoading(true);
+    refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!getStoredToken()) return;
+      apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role })
+        .then((res) => {
+          checkNewIncomingAlerts(res);
+          setData(res);
+        })
+        .catch(() => {
+          // ignore transient poll failure
+        });
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [role, checkNewIncomingAlerts]);
+
+  const nameOf = useCallback(
+    (id?: string | null) => {
+      if (!id || !data) return '—';
+      const person = data.people.find((p) => p.id === id);
+      return person?.full_name || person?.email || '—';
+    },
+    [data]
+  );
+
+  const value = useMemo(
+    () => ({ data, loading, error, refresh, nameOf }),
+    [data, loading, error, refresh, nameOf]
+  );
+
+  return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
+}
+
+export function useAppData(): AppDataCtx {
+  const ctx = useContext(AppDataContext);
+  if (!ctx) throw new Error('useAppData must be used inside AppDataProvider');
+  return ctx;
+}
+
+export function formatDate(iso?: string | null): string {
+  return iso ? iso.slice(0, 10) : '—';
+}
+
+export function formatDateTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return `${d.toISOString().slice(0, 10)} ${d.toTimeString().slice(0, 5)}`;
+}

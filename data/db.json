@@ -1,0 +1,3303 @@
+{
+  "accounts": [
+    {
+      "id": "u-owner",
+      "email": "owner@alhudagateway.et",
+      "password": "scrypt:7c3ff57c26ef318b5f0de927ecc12856:e98a752459a854ac34da2b19c7c56fc7058714551ce20e52270d1596a706f96c4efa49e148aaf6597a02174dd9c52d99a8ec7b96ecc91ec52b4a86bbba95b766",
+      "full_name": "Sheikh Abdulkerim Mohammed",
+      "phone": "+251 911 200 101",
+      "is_active": true,
+      "roles": [
+        "owner"
+      ],
+      "created_at": "2026-08-25T15:37:20.919Z"
+    },
+    {
+      "id": "u-admin",
+      "email": "admin@alhudagateway.et",
+      "password": "scrypt:5ef8995796affe8eca921122afa6bbff:ffd51cafd6e458364e8f65ffbeb36c7b38c5a175fcaebf238f58da3386554c302f8d4f1f22a220a8bef7afdfcc33f40e55ec667e457efb6e9c2a55d558b0dc5f",
+      "full_name": "Hanna Tesfaye",
+      "phone": "+251 911 200 102",
+      "is_active": true,
+      "roles": [
+        "admin"
+      ],
+      "created_at": "2026-08-27T15:37:20.919Z"
+    },
+    {
+      "id": "u-finance",
+      "email": "finance@alhudagateway.et",
+      "password": "scrypt:3ac8b845a730a8181d8c8c1d5634d80f:599debc4a328dbc2a5a07143c73ebb9f1c305453b2d882adfd4c3a477266b2b93c67c25e4268a5d0b8d90176ec060ea7a21353f662ecf00fa354fdcac171bc59",
+      "full_name": "Dawit Bekele",
+      "phone": "+251 911 200 103",
+      "is_active": true,
+      "roles": [
+        "finance"
+      ],
+      "created_at": "2026-08-30T15:37:20.919Z"
+    },
+    {
+      "id": "u-sup-1",
+      "email": "supervisor@alhudagateway.et",
+      "password": "scrypt:a1fb6e98d6936b6988da17f5952572cd:c8c49aba9154c2904636bd1d0904388bce44b9b4c6cad637f5df1f5456b9bf2c4557aca49f18339b1c17e8751e12e92a95ec17be38069e02126fcdfde5dda82c",
+      "full_name": "Yusuf Ibrahim",
+      "phone": "+251 911 200 104",
+      "is_active": true,
+      "roles": [
+        "supervisor"
+      ],
+      "created_at": "2026-09-04T15:37:20.919Z"
+    },
+    {
+      "id": "u-sup-2",
+      "email": "supervisor2@alhudagateway.et",
+      "password": "Demo1234!",
+      "full_name": "Meriem Kedir",
+      "phone": "+251 911 200 105",
+      "is_active": true,
+      "roles": [
+        "supervisor"
+      ],
+      "created_at": "2026-09-06T15:37:20.919Z"
+    },
+    {
+      "id": "u-operator",
+      "email": "operator@alhudagateway.et",
+      "password": "scrypt:e6dd60fe1291f7e8107edbc30a41d441:9902ba8422dbec8bb8e811b26c6fbfae7930421ea6d1441800e94046df7e319762a777dcae183b9abba6030fa074a21a3987b1739aec671602d2e66a40543a82",
+      "full_name": "Bilal Ahmed",
+      "phone": "+251 911 200 106",
+      "is_active": true,
+      "roles": [
+        "operator"
+      ],
+      "created_at": "2026-09-09T15:37:20.919Z"
+    },
+    {
+      "id": "u-media",
+      "email": "media@alhudagateway.et",
+      "password": "scrypt:4466ec3c4386e5832c6d1194c4430b73:0d53058da53cb682b45d4064aab8adac87717d1b0f89268be345f596a6c29c05cd37be6de660175e34d1a7303ebf6b9165ebeea4f0f638c6a5bd05cebff4da23",
+      "full_name": "Selamawit Girma",
+      "phone": "+251 911 200 107",
+      "is_active": true,
+      "roles": [
+        "media_officer"
+      ],
+      "created_at": "2026-09-12T15:37:20.919Z"
+    },
+    {
+      "id": "u-qa",
+      "email": "qa@alhudagateway.et",
+      "password": "Demo1234!",
+      "full_name": "Fetiya Hassan",
+      "phone": "+251 911 200 108",
+      "is_active": true,
+      "roles": [
+        "qa"
+      ],
+      "created_at": "2026-09-14T15:37:20.919Z"
+    },
+    {
+      "id": "u-ustaz-1",
+      "email": "ustaz@alhudagateway.et",
+      "password": "scrypt:d74027c0fa150f6c2a66573926757a9d:542f372926c21994a4171389f499982c3c4ad32244b97a72a1c6296bb1b53ed64272a28ad119666d5562ccb531f8ded271d8e515f7b364c5f36385f5334cd322",
+      "full_name": "Ustaz Fuad Seid",
+      "phone": "+251 911 200 109",
+      "is_active": true,
+      "roles": [
+        "ustaz"
+      ],
+      "created_at": "2026-09-16T15:37:20.919Z"
+    },
+    {
+      "id": "u-ustaz-2",
+      "email": "ustaz2@alhudagateway.et",
+      "password": "Demo1234!",
+      "full_name": "Ustaza Sumeya Nasir",
+      "phone": "+251 911 200 110",
+      "is_active": true,
+      "roles": [
+        "ustaz"
+      ],
+      "created_at": "2026-09-19T15:37:20.919Z"
+    },
+    {
+      "id": "u-student-1",
+      "email": "student@alhudagateway.et",
+      "password": "scrypt:ebc56eda34673d1c0f6b94b2b3cd065a:d2f6692dfbb14329ded93b40959624cfa785bbb21e7cdb727c78693bc1d367fb9391aad2e90def0308da593f06bba254d4bf9aaa538ffcd0cc02d7504a3a760e",
+      "full_name": "Abdurahman Jemal",
+      "phone": "+251 912 340 001",
+      "is_active": true,
+      "roles": [
+        "student"
+      ],
+      "student_id": "st-1",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "u-fb-mwvpbrw6-irfun",
+      "email": "abuanes0935@gmail.com",
+      "password": "scrypt:5a810fe9b6ea4c6e8977d222dd6f6676:495dc338a26434b3220e1fe358b89579c9a25737dbdc62e44a56823244b0c843ff25287caf277178714607f2b8dece77ee0dc762be34933dfb752035ea56e304",
+      "full_name": "Abu Anes",
+      "phone": "",
+      "is_active": true,
+      "roles": [
+        "owner",
+        "admin",
+        "finance",
+        "supervisor",
+        "operator",
+        "media_officer",
+        "qa",
+        "ustaz",
+        "student"
+      ],
+      "created_at": "2026-11-25T05:47:16.145Z"
+    },
+    {
+      "id": "u-mwxssdwo-h6w54",
+      "email": "abdulkerim@gmail.com",
+      "password": "scrypt:3c65c60d7c0d67a31049c74c2bd91445:074db61aeb5dfd51084f9384bd8aec4ddaecf867a7bc29da372e8f481d78deb0444322109d819f7f072a6a76dae926696796d990906fe54b36c4101dd1f68286",
+      "full_name": "Abdulkerim",
+      "phone": "0989040935",
+      "is_active": true,
+      "roles": [
+        "operator",
+        "student"
+      ],
+      "student_id": null,
+      "created_at": "2026-11-26T16:59:42.366Z"
+    },
+    {
+      "id": "u-st-mwxvcxoz-zibcz",
+      "email": "student.st-2@student.alhudagateway.et",
+      "password": "scrypt:b179af85cdf3328771fe4233f18de4df:ecbc2036cb8044a88811e77c2a4b443402ad17cab5fb2c5b7dab7071b6795adfcda312a673d26f072a81fe46c015f8bf5a3f0e6f77eb32156fff853076412f29",
+      "full_name": "Amina Siraj",
+      "phone": "+251 912 340 002",
+      "is_active": true,
+      "roles": [
+        "student"
+      ],
+      "student_id": "st-2",
+      "created_at": "2026-11-26T18:11:40.371Z"
+    }
+  ],
+  "sessions": {
+    "66d0fe16c0abc28b8480eea3e0f8ee7e5387107842794f5c": {
+      "userId": "u-fb-mwvpbrw6-irfun",
+      "role": "admin",
+      "createdAt": "2026-11-27T14:37:12.521Z"
+    }
+  },
+  "courses": [
+    {
+      "id": "c-1",
+      "title": "Tajwid Foundations",
+      "level": "Beginner",
+      "description": "Makharij, Sifat, and practical recitation fluency.",
+      "is_active": true,
+      "created_at": "2026-09-04T15:37:20.919Z"
+    },
+    {
+      "id": "c-2",
+      "title": "Arabic Grammar (Nahw & Sarf)",
+      "level": "Intermediate",
+      "description": "Core sentence structure, verb conjugation, and reading.",
+      "is_active": true,
+      "created_at": "2026-09-09T15:37:20.919Z"
+    },
+    {
+      "id": "c-3",
+      "title": "Juz Amma Memorization",
+      "level": "Track A",
+      "description": "Daily guided Hifz and revision checkpoints.",
+      "is_active": true,
+      "created_at": "2026-09-24T15:37:20.919Z"
+    },
+    {
+      "id": "c-4",
+      "title": "Fiqh & Akhlaq Essentials",
+      "level": "Foundation",
+      "description": "Everyday worship rulings and character ethics.",
+      "is_active": false,
+      "created_at": "2026-10-04T15:37:20.919Z"
+    }
+  ],
+  "groups": [
+    {
+      "id": "g-1",
+      "name": "Group A — Morning Fajr",
+      "supervisor_id": "u-sup-1",
+      "ustaz_id": "u-ustaz-1",
+      "created_at": "2026-09-14T15:37:20.919Z"
+    },
+    {
+      "id": "g-2",
+      "name": "Group B — Evening Track",
+      "supervisor_id": "u-sup-1",
+      "ustaz_id": "u-ustaz-2",
+      "created_at": "2026-09-19T15:37:20.919Z"
+    },
+    {
+      "id": "g-3",
+      "name": "Group C — Weekend Intensive",
+      "supervisor_id": "u-sup-2",
+      "ustaz_id": "u-ustaz-1",
+      "created_at": "2026-09-29T15:37:20.919Z"
+    }
+  ],
+  "leaveReasons": [
+    {
+      "id": "lr-1",
+      "name_en": "Schedule conflict",
+      "name_am": "የጊዜ አለመመቻቸት",
+      "counts_penalty": false
+    },
+    {
+      "id": "lr-2",
+      "name_en": "Weak follow-up",
+      "name_am": "ደካማ ክትትል",
+      "counts_penalty": true
+    },
+    {
+      "id": "lr-3",
+      "name_en": "Financial difficulty",
+      "name_am": "የፋይናንስ ችግር",
+      "counts_penalty": false
+    },
+    {
+      "id": "lr-4",
+      "name_en": "Unresponsive after warning",
+      "name_am": "ከማስጠንቀቂያ በኋላ ምላሽ አለመስጠት",
+      "counts_penalty": true
+    }
+  ],
+  "students": [
+    {
+      "id": "st-1",
+      "full_name": "Abdurahman Jemal",
+      "phone": "+251 912 340 001",
+      "group_id": "g-1",
+      "course_id": "c-1",
+      "status": "approved",
+      "referrer_id": "u-operator",
+      "registered_by": "u-admin",
+      "source": "Telegram",
+      "approved_at": "2026-10-10T15:37:20.919Z",
+      "user_id": "u-student-1",
+      "created_at": "2026-10-09T15:37:20.919Z",
+      "ustaz_id": "u-ustaz-1",
+      "start_date": "2026-10-10"
+    },
+    {
+      "id": "st-2",
+      "full_name": "Amina Siraj",
+      "phone": "+251 912 340 002",
+      "group_id": "g-2",
+      "course_id": "c-1",
+      "status": "approved",
+      "referrer_id": "u-media",
+      "registered_by": "u-admin",
+      "source": "TikTok",
+      "approved_at": "2026-11-03T15:37:20.919Z",
+      "created_at": "2026-11-01T15:37:20.919Z",
+      "user_id": "u-st-mwxvcxoz-zibcz",
+      "ustaz_id": "u-ustaz-2",
+      "start_date": "2026-11-03"
+    },
+    {
+      "id": "st-3",
+      "full_name": "Kamil Tadesse",
+      "phone": "+251 912 340 003",
+      "group_id": "g-2",
+      "course_id": "c-2",
+      "status": "approved",
+      "referrer_id": "u-operator",
+      "registered_by": "u-finance",
+      "source": "Referral",
+      "approved_at": "2026-11-11T15:37:20.919Z",
+      "created_at": "2026-11-09T15:37:20.919Z",
+      "ustaz_id": "u-ustaz-2",
+      "start_date": "2026-11-11"
+    },
+    {
+      "id": "st-4",
+      "full_name": "Hayat Usman",
+      "phone": "+251 912 340 004",
+      "group_id": "g-2",
+      "course_id": "c-3",
+      "status": "pending",
+      "referrer_id": "u-operator",
+      "registered_by": "u-operator",
+      "source": "Phone inquiry",
+      "created_at": "2026-11-21T15:37:20.919Z",
+      "ustaz_id": null,
+      "start_date": "2026-11-21"
+    },
+    {
+      "id": "st-5",
+      "full_name": "Redwan Negash",
+      "phone": "+251 912 340 005",
+      "group_id": "g-1",
+      "course_id": "c-1",
+      "status": "left",
+      "referrer_id": "u-operator",
+      "registered_by": "u-admin",
+      "source": "Telegram",
+      "leave_reason_id": "lr-2",
+      "leave_note": "Missed 4 consecutive check-ins without call back.",
+      "left_at": "2026-11-17T15:37:20.919Z",
+      "approved_at": "2026-10-19T15:37:20.919Z",
+      "created_at": "2026-10-17T15:37:20.919Z",
+      "ustaz_id": null,
+      "start_date": "2026-10-19"
+    },
+    {
+      "id": "st-6",
+      "full_name": "Nadia Yasin",
+      "phone": "+251 912 340 006",
+      "group_id": "g-3",
+      "course_id": "c-2",
+      "status": "approved",
+      "referrer_id": "u-media",
+      "registered_by": "u-admin",
+      "source": "Facebook",
+      "approved_at": "2026-11-15T15:37:20.919Z",
+      "created_at": "2026-11-14T15:37:20.919Z",
+      "ustaz_id": "u-ustaz-1",
+      "start_date": "2026-11-15"
+    }
+  ],
+  "leaveRequests": [
+    {
+      "id": "lreq-1",
+      "student_id": "st-2",
+      "requested_by": "u-sup-1",
+      "from_date": "2026-11-24",
+      "to_date": "2026-11-28",
+      "reason": "Family travel to Hawassa for 4 days; will resume Monday.",
+      "status": "pending",
+      "created_at": "2026-11-22T15:37:20.919Z"
+    },
+    {
+      "id": "lreq-2",
+      "student_id": "st-1",
+      "requested_by": "u-sup-1",
+      "from_date": "2026-11-09",
+      "to_date": "2026-11-11",
+      "reason": "University midterm exams.",
+      "status": "approved",
+      "decided_by": "u-admin",
+      "decided_at": "2026-11-10T15:37:20.919Z",
+      "created_at": "2026-11-08T15:37:20.919Z"
+    }
+  ],
+  "studentCases": [
+    {
+      "id": "case-1",
+      "student_id": "st-5",
+      "student_name": "Redwan Negash",
+      "group_id": "g-1",
+      "category": "dropout",
+      "details": "Stopped joining morning recitation sessions last week after evening shift change.",
+      "outcome": "case_open",
+      "priority": "urgent",
+      "next_action": "Call student between 4-6 PM to offer transfer to Group B evening track.",
+      "created_by": "u-sup-1",
+      "created_at": "2026-11-18T15:37:20.919Z",
+      "updated_at": "2026-11-21T15:37:20.919Z"
+    },
+    {
+      "id": "case-2",
+      "student_id": "st-3",
+      "student_name": "Kamil Tadesse",
+      "group_id": "g-2",
+      "category": "needs_help",
+      "details": "Struggling with Arabic verb conjugation homework; requested extra practice sheets.",
+      "outcome": "case_in_progress",
+      "priority": "medium",
+      "next_action": "Coordinate 15-min review with Ustaza Sumeya before next session.",
+      "created_by": "u-sup-1",
+      "created_at": "2026-11-19T15:37:20.919Z",
+      "updated_at": "2026-11-22T15:37:20.919Z"
+    }
+  ],
+  "caseNotes": [
+    {
+      "id": "cn-1",
+      "case_id": "case-1",
+      "author_id": "u-sup-1",
+      "contact_method": "call",
+      "note": "Called twice; phone rang without answer. Sent follow-up SMS.",
+      "created_at": "2026-11-20T15:37:20.919Z"
+    },
+    {
+      "id": "cn-2",
+      "case_id": "case-2",
+      "author_id": "u-sup-1",
+      "contact_method": "message",
+      "note": "Shared Tajwid & Sarf audio drills via Telegram.",
+      "created_at": "2026-11-22T15:37:20.919Z"
+    }
+  ],
+  "submissions": [
+    {
+      "id": "sub-mwvpef6y-gz9qp",
+      "author_id": "u-sup-1",
+      "author_role": "supervisor",
+      "submitted_to_role": "admin",
+      "type": "plan",
+      "title": "ብልትፍሆክ",
+      "period": "week",
+      "date_from": "2026-11-19",
+      "date_to": "2026-11-25",
+      "content": "ጒጅቲሂህይህግይትይ7ትድይርትፍር6889ኡ9ክድብግችቭስችትፍግርግፍሽ",
+      "status": "returned",
+      "version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "title": "ብልትፍሆክ",
+          "period": "week",
+          "date_from": "2026-11-19",
+          "date_to": "2026-11-25",
+          "content": "ጒጅቲሂህይህግይትይ7ትድይርትፍር6889ኡ9ክድብግችቭስችትፍግርግፍሽ",
+          "saved_at": "2026-11-25T05:49:19.594Z"
+        }
+      ],
+      "history": [
+        {
+          "id": "sh-mwvpef6y-72osu",
+          "actor_id": "u-sup-1",
+          "action": "submitted",
+          "version": 1,
+          "created_at": "2026-11-25T05:49:19.594Z"
+        },
+        {
+          "id": "sh-mwvpfufm-9yhou",
+          "actor_id": "u-admin",
+          "action": "returned",
+          "version": 1,
+          "comment": "ፉይርህርህሽኡርህፉክድይር4ይ",
+          "created_at": "2026-11-25T05:50:26.002Z"
+        }
+      ],
+      "created_at": "2026-11-25T05:49:19.594Z",
+      "updated_at": "2026-11-25T05:50:26.002Z",
+      "reviewer_comment": "ፉይርህርህሽኡርህፉክድይር4ይ",
+      "reviewed_by": "u-admin",
+      "reviewed_at": "2026-11-25T05:50:26.002Z"
+    },
+    {
+      "id": "sub-mwvp9l1u-mz1w6",
+      "author_id": "u-ustaz-1",
+      "author_role": "ustaz",
+      "submitted_to_role": "admin",
+      "type": "plan",
+      "title": "Weekly Tajweed Plan",
+      "period": "week",
+      "date_from": "2026-11-24",
+      "date_to": "2026-11-30",
+      "content": "Complete Juz Amma revision schedule.",
+      "status": "submitted",
+      "version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "title": "Weekly Tajweed Plan",
+          "period": "week",
+          "date_from": "2026-11-24",
+          "date_to": "2026-11-30",
+          "content": "Complete Juz Amma revision schedule.",
+          "saved_at": "2026-11-25T05:45:33.906Z"
+        }
+      ],
+      "history": [
+        {
+          "id": "sh-mwvp9l1u-47rwc",
+          "actor_id": "u-ustaz-1",
+          "action": "submitted",
+          "version": 1,
+          "created_at": "2026-11-25T05:45:33.906Z"
+        }
+      ],
+      "created_at": "2026-11-25T05:45:33.906Z",
+      "updated_at": "2026-11-25T05:45:33.906Z"
+    },
+    {
+      "id": "sub-1",
+      "author_id": "u-sup-1",
+      "author_role": "supervisor",
+      "submitted_to_role": "admin",
+      "type": "report",
+      "title": "Weekly Group A & B Retention Report",
+      "period": "week",
+      "date_from": "2026-11-16",
+      "date_to": "2026-11-23",
+      "content": "Attendance averaged 89% across Morning and Evening groups. Two students requested schedule adjustments and one needs extra Sarf support.",
+      "status": "submitted",
+      "version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "title": "Weekly Group A & B Retention Report",
+          "period": "week",
+          "date_from": "2026-11-16",
+          "date_to": "2026-11-23",
+          "content": "Attendance averaged 89% across Morning and Evening groups. Two students requested schedule adjustments and one needs extra Sarf support.",
+          "saved_at": "2026-11-22T15:37:20.919Z"
+        }
+      ],
+      "history": [
+        {
+          "id": "sh-1",
+          "actor_id": "u-sup-1",
+          "action": "submitted",
+          "version": 1,
+          "created_at": "2026-11-22T15:37:20.919Z"
+        }
+      ],
+      "created_at": "2026-11-22T15:37:20.919Z",
+      "updated_at": "2026-11-22T15:37:20.919Z"
+    },
+    {
+      "id": "sub-2",
+      "author_id": "u-admin",
+      "author_role": "admin",
+      "submitted_to_role": "owner",
+      "type": "plan",
+      "title": "Monthly Enrollment & Quality Plan",
+      "period": "month",
+      "date_from": "2026-11-01",
+      "date_to": "2026-11-28",
+      "content": "Target 35 new student enrollments across Tajwid and Juz Amma tracks, launch midterm Google Form assessments, and complete monthly payroll by the 28th.",
+      "status": "submitted",
+      "version": 1,
+      "versions": [
+        {
+          "version": 1,
+          "title": "Monthly Enrollment & Quality Plan",
+          "period": "month",
+          "date_from": "2026-11-01",
+          "date_to": "2026-11-28",
+          "content": "Target 35 new student enrollments across Tajwid and Juz Amma tracks, launch midterm Google Form assessments, and complete monthly payroll by the 28th.",
+          "saved_at": "2026-11-20T15:37:20.919Z"
+        }
+      ],
+      "history": [
+        {
+          "id": "sh-2",
+          "actor_id": "u-admin",
+          "action": "submitted",
+          "version": 1,
+          "created_at": "2026-11-20T15:37:20.919Z"
+        }
+      ],
+      "created_at": "2026-11-20T15:37:20.919Z",
+      "updated_at": "2026-11-20T15:37:20.919Z"
+    },
+    {
+      "id": "sub-3",
+      "author_id": "u-operator",
+      "author_role": "operator",
+      "submitted_to_role": "admin",
+      "type": "report",
+      "title": "Lead Conversion Summary",
+      "period": "week",
+      "date_from": "2026-11-16",
+      "date_to": "2026-11-23",
+      "content": "Completed 28 outbound calls; 4 leads converted to pending registrations.",
+      "status": "accepted",
+      "version": 1,
+      "reviewer_comment": "Clear breakdown. Keep prioritizing warm Telegram leads.",
+      "reviewed_by": "u-admin",
+      "reviewed_at": "2026-11-21T15:37:20.919Z",
+      "versions": [
+        {
+          "version": 1,
+          "title": "Lead Conversion Summary",
+          "period": "week",
+          "date_from": "2026-11-16",
+          "date_to": "2026-11-23",
+          "content": "Completed 28 outbound calls; 4 leads converted to pending registrations.",
+          "saved_at": "2026-11-20T15:37:20.919Z"
+        }
+      ],
+      "history": [
+        {
+          "id": "sh-3",
+          "actor_id": "u-operator",
+          "action": "submitted",
+          "version": 1,
+          "created_at": "2026-11-20T15:37:20.919Z"
+        },
+        {
+          "id": "sh-4",
+          "actor_id": "u-admin",
+          "action": "accepted",
+          "version": 1,
+          "comment": "Clear breakdown. Keep prioritizing warm Telegram leads.",
+          "created_at": "2026-11-21T15:37:20.919Z"
+        }
+      ],
+      "created_at": "2026-11-20T15:37:20.919Z",
+      "updated_at": "2026-11-21T15:37:20.919Z"
+    }
+  ],
+  "activityLogs": [
+    {
+      "id": "act-1",
+      "user_id": "u-operator",
+      "date": "2026-11-22",
+      "activity_name": "Outbound follow-up calls",
+      "quantity": 28,
+      "description": "Called pending leads from Telegram campaign and confirmed 4 registrations.",
+      "created_at": "2026-11-22T15:37:20.919Z"
+    },
+    {
+      "id": "act-2",
+      "user_id": "u-operator",
+      "date": "2026-11-23",
+      "activity_name": "Onboarding orientation messages",
+      "quantity": 12,
+      "description": "Sent group links and class timetable to newly approved students.",
+      "created_at": "2026-11-23T15:37:20.919Z"
+    },
+    {
+      "id": "act-3",
+      "user_id": "u-media",
+      "date": "2026-11-21",
+      "activity_name": "Short-form Amharic video reels",
+      "quantity": 3,
+      "description": "Published 3 Tajwid enrollment clips across TikTok and Telegram channel.",
+      "created_at": "2026-11-21T15:37:20.919Z"
+    }
+  ],
+  "salaries": [
+    {
+      "id": "sal-1",
+      "user_id": "u-admin",
+      "monthly_salary": 14500,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "sal-2",
+      "user_id": "u-finance",
+      "monthly_salary": 13000,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "sal-3",
+      "user_id": "u-sup-1",
+      "monthly_salary": 10500,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "sal-4",
+      "user_id": "u-sup-2",
+      "monthly_salary": 10500,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "sal-5",
+      "user_id": "u-operator",
+      "monthly_salary": 8500,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "sal-6",
+      "user_id": "u-media",
+      "monthly_salary": 9500,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    },
+    {
+      "id": "sal-7",
+      "user_id": "u-qa",
+      "monthly_salary": 11000,
+      "effective_from": "2026-10-01",
+      "set_by": "u-owner",
+      "created_at": "2026-10-09T15:37:20.919Z"
+    }
+  ],
+  "payrollAdjustments": [
+    {
+      "id": "adj-mwz1mims-ap8fm",
+      "user_id": "u-sup-1",
+      "month": "2026-11",
+      "type": "bonus",
+      "source": "referral",
+      "amount": 150,
+      "reason": "Approved student referral: Notify Verify Student",
+      "student_id": "st-mwz1mimn-8x79i",
+      "waived": false,
+      "created_by": "u-finance",
+      "created_at": "2026-11-27T13:54:51.220Z"
+    },
+    {
+      "id": "adj-mwz1dek6-47dq1",
+      "user_id": "u-media",
+      "month": "2026-11",
+      "type": "bonus",
+      "source": "referral",
+      "amount": 150,
+      "reason": "Approved student referral: Test Verification Student",
+      "student_id": "st-mwz1dejw-v9b06",
+      "waived": false,
+      "created_by": "u-finance",
+      "created_at": "2026-11-27T13:47:46.038Z"
+    },
+    {
+      "id": "adj-1",
+      "user_id": "u-operator",
+      "month": "2026-11",
+      "type": "bonus",
+      "source": "referral",
+      "amount": 150,
+      "reason": "Approved student referral: Kamil Tadesse",
+      "student_id": "st-3",
+      "waived": false,
+      "created_by": "u-finance",
+      "created_at": "2026-11-11T15:37:20.919Z"
+    },
+    {
+      "id": "adj-2",
+      "user_id": "u-media",
+      "month": "2026-11",
+      "type": "bonus",
+      "source": "referral",
+      "amount": 150,
+      "reason": "Approved student referral: Nadia Yasin",
+      "student_id": "st-6",
+      "waived": false,
+      "created_by": "u-admin",
+      "created_at": "2026-11-15T15:37:20.919Z"
+    },
+    {
+      "id": "adj-3",
+      "user_id": "u-sup-1",
+      "month": "2026-11",
+      "type": "deduction",
+      "source": "penalty",
+      "amount": 200,
+      "reason": "Student left (Weak follow-up): Redwan Negash",
+      "student_id": "st-5",
+      "waived": false,
+      "created_by": "u-admin",
+      "created_at": "2026-11-17T15:37:20.919Z"
+    }
+  ],
+  "payrollSettings": {
+    "referral_default": 150,
+    "referral_by_role": {
+      "operator": 200,
+      "media_officer": 150
+    },
+    "supervisor_penalty": 200
+  },
+  "payrollRuns": [
+    {
+      "id": "pr-prev",
+      "month": "2026-10",
+      "status": "paid",
+      "prepared_by": "u-finance",
+      "prepared_at": "2026-10-23T15:37:20.919Z",
+      "approved_by": "u-owner",
+      "approved_at": "2026-10-24T15:37:20.919Z",
+      "paid_by": "u-finance",
+      "paid_at": "2026-10-25T15:37:20.919Z",
+      "lines": [
+        {
+          "user_id": "u-admin",
+          "base": 14500,
+          "bonuses": 0,
+          "deductions": 0,
+          "net": 14500,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        },
+        {
+          "user_id": "u-finance",
+          "base": 13000,
+          "bonuses": 0,
+          "deductions": 0,
+          "net": 13000,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        },
+        {
+          "user_id": "u-sup-1",
+          "base": 10500,
+          "bonuses": 500,
+          "deductions": 0,
+          "net": 11000,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        },
+        {
+          "user_id": "u-sup-2",
+          "base": 10500,
+          "bonuses": 0,
+          "deductions": 0,
+          "net": 10500,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        },
+        {
+          "user_id": "u-operator",
+          "base": 8500,
+          "bonuses": 400,
+          "deductions": 0,
+          "net": 8900,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        },
+        {
+          "user_id": "u-media",
+          "base": 9500,
+          "bonuses": 300,
+          "deductions": 0,
+          "net": 9800,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        },
+        {
+          "user_id": "u-qa",
+          "base": 11000,
+          "bonuses": 0,
+          "deductions": 0,
+          "net": 11000,
+          "paid": true,
+          "paid_at": "2026-10-25T15:37:20.919Z"
+        }
+      ]
+    }
+  ],
+  "exams": [
+    {
+      "id": "ex-1",
+      "title": "Tajwid Module 1 Assessment",
+      "course_id": "c-1",
+      "total_points": 100,
+      "pass_mark": 60,
+      "instructions": "Complete all Makharij multiple-choice and audio recitation questions within 30 minutes.",
+      "form_link": "https://docs.google.com/forms/d/e/1FAIpQLSf_Tajwid_Module1_Demo/viewform",
+      "assigned_group_ids": [
+        "g-1"
+      ],
+      "assigned_course_ids": [
+        "c-1"
+      ],
+      "created_by": "u-qa",
+      "created_at": "2026-11-13T15:37:20.919Z"
+    },
+    {
+      "id": "ex-2",
+      "title": "Arabic Grammar Midterm",
+      "course_id": "c-2",
+      "total_points": 50,
+      "pass_mark": 30,
+      "instructions": "Identify nominal vs verbal sentences and conjugate the listed trilateral roots.",
+      "form_link": "https://docs.google.com/forms/d/e/1FAIpQLSf_Arabic_Midterm_Demo/viewform",
+      "assigned_group_ids": [
+        "g-2",
+        "g-3"
+      ],
+      "assigned_course_ids": [
+        "c-2"
+      ],
+      "created_by": "u-qa",
+      "created_at": "2026-11-18T15:37:20.919Z"
+    }
+  ],
+  "examResults": [
+    {
+      "id": "er-1",
+      "exam_id": "ex-1",
+      "student_id": "st-1",
+      "score": 88,
+      "recorded_by": "u-qa",
+      "updated_at": "2026-11-19T15:37:20.919Z"
+    },
+    {
+      "id": "er-2",
+      "exam_id": "ex-1",
+      "student_id": "st-2",
+      "score": 74,
+      "recorded_by": "u-qa",
+      "updated_at": "2026-11-19T15:37:20.919Z"
+    },
+    {
+      "id": "er-3",
+      "exam_id": "ex-2",
+      "student_id": "st-3",
+      "score": 41,
+      "recorded_by": "u-qa",
+      "updated_at": "2026-11-21T15:37:20.919Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "not-mwz3bue5-53pgm",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live broadcast started now (camera): Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት አሁን ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-27T14:42:32.477Z"
+    },
+    {
+      "id": "not-mwz381qt-ybf5n",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live stream started: Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-27T14:39:35.381Z"
+    },
+    {
+      "id": "not-mwz37ly8-fjtl4",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live stream is open now: Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-27T14:39:14.912Z"
+    },
+    {
+      "id": "not-mwz2pr9x-lgkzu",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live broadcast started now (camera): Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት አሁን ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-27T14:25:22.005Z"
+    },
+    {
+      "id": "not-mwz1mimx-e295l",
+      "user_id": "u-ustaz-1",
+      "target_role": null,
+      "title_en": "Student assigned to you: Notify Verify Student (Supervisor: Yusuf Ibrahim)",
+      "title_am": "አዲስ ተማሪ ተመድቦልዎታል፦ Notify Verify Student (ተቆጣጣሪ፦ Yusuf Ibrahim)",
+      "link": "/students",
+      "is_read": false,
+      "created_at": "2026-11-27T13:54:51.225Z"
+    },
+    {
+      "id": "not-mwz1mimx-geecy",
+      "user_id": "u-sup-1",
+      "target_role": null,
+      "title_en": "Student Notify Verify Student (Group A — Morning Fajr) assigned to Ustaz Ustaz Fuad Seid",
+      "title_am": "ተማሪ Notify Verify Student (Group A — Morning Fajr) ለኡስታዝ Ustaz Fuad Seid ተመድቧል",
+      "link": "/students",
+      "is_read": false,
+      "created_at": "2026-11-27T13:54:51.225Z"
+    },
+    {
+      "id": "not-mwz1mims-yjcqx",
+      "user_id": "u-sup-1",
+      "target_role": null,
+      "title_en": "Referral bonus (150 ETB) added for Notify Verify Student",
+      "title_am": "ለNotify Verify Student የሪፈራል ጉርሻ (150 ብር) ተጨምሯል",
+      "link": "/payroll",
+      "is_read": false,
+      "created_at": "2026-11-27T13:54:51.220Z"
+    },
+    {
+      "id": "not-mwz1mimo-wdaxx",
+      "user_id": null,
+      "target_role": "finance",
+      "title_en": "Pending student registration: Notify Verify Student",
+      "title_am": "ማጽደቅ የሚጠብቅ የተማሪ ምዝገባ፦ Notify Verify Student",
+      "link": "/students",
+      "is_read": false,
+      "created_at": "2026-11-27T13:54:51.216Z"
+    },
+    {
+      "id": "not-mwz1dek6-u73p0",
+      "user_id": "u-media",
+      "target_role": null,
+      "title_en": "Referral bonus (150 ETB) added for Test Verification Student",
+      "title_am": "ለTest Verification Student የሪፈራል ጉርሻ (150 ብር) ተጨምሯል",
+      "link": "/payroll",
+      "is_read": false,
+      "created_at": "2026-11-27T13:47:46.038Z"
+    },
+    {
+      "id": "not-mwz1dejw-2jtvy",
+      "user_id": null,
+      "target_role": "finance",
+      "title_en": "Pending student registration: Test Verification Student",
+      "title_am": "ማጽደቅ የሚጠብቅ የተማሪ ምዝገባ፦ Test Verification Student",
+      "link": "/students",
+      "is_read": false,
+      "created_at": "2026-11-27T13:47:46.028Z"
+    },
+    {
+      "id": "not-mwz0xanv-2bavm",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live broadcast started now (audio): Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት አሁን ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-27T13:35:14.491Z"
+    },
+    {
+      "id": "not-mwz0f5d5-mxkzw",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live broadcast started now (camera): Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት አሁን ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-27T13:21:07.817Z"
+    },
+    {
+      "id": "not-mwxvcxr0-iwngd",
+      "user_id": "u-st-mwxvcxoz-zibcz",
+      "target_role": null,
+      "title_en": "Class time (09:30) with Ustaza Sumeya Nasir! Join link: https://meet.google.com/alhuda-ustaza-sumeya-am",
+      "title_am": "የክፍልዎ ሰዓት (09:30) ከUstaza Sumeya Nasir ጋር ደርሷል! ቀጥታ የMeeting ሊንክ፦ https://meet.google.com/alhuda-ustaza-sumeya-am",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-26T18:11:40.380Z"
+    },
+    {
+      "id": "not-mwxvcxr0-8osz3",
+      "user_id": "u-st-mwxvcxoz-zibcz",
+      "target_role": null,
+      "title_en": "Assigned to Ustaza Sumeya Nasir (09:30–10:15). Meeting link auto-delivers at class time.",
+      "title_am": "ክፍት ሰዓት ካላቸው Ustaza Sumeya Nasir (09:30–10:15) ጋር ተመድበዋል። ሰዓትዎ ሲደርስ ሊንኩ በቀጥታ ይላክልዎታል።",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-26T18:11:40.380Z"
+    },
+    {
+      "id": "not-mwxtw4fv-zdxkd",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live stream started: Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-26T17:30:36.283Z"
+    },
+    {
+      "id": "not-mwxsonle-c3ox8",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live stream started: Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-26T16:56:48.242Z"
+    },
+    {
+      "id": "not-mwxs998g-q86di",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live stream started: Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-26T16:44:49.792Z"
+    },
+    {
+      "id": "not-mwxrh5y8-xzbgs",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live stream started: Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-26T16:22:59.168Z"
+    },
+    {
+      "id": "not-mwvpfufm-q9pnx",
+      "user_id": "u-sup-1",
+      "target_role": null,
+      "title_en": "\"ብልትፍሆክ\" was returned",
+      "title_am": "\"ብልትፍሆክ\" ተመልሷል",
+      "link": "/submissions/sub-mwvpef6y-gz9qp",
+      "is_read": true,
+      "created_at": "2026-11-25T05:50:26.002Z"
+    },
+    {
+      "id": "not-mwvpef6y-935s8",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New plan submitted by Yusuf Ibrahim",
+      "title_am": "በYusuf Ibrahim አዲስ እቅድ ቀርቧል",
+      "link": "/submissions/sub-mwvpef6y-gz9qp",
+      "is_read": false,
+      "created_at": "2026-11-25T05:49:19.594Z"
+    },
+    {
+      "id": "not-mwvp9l6f-ck1fv",
+      "user_id": "u-qa",
+      "target_role": null,
+      "title_en": "Your attendance on 2026-11-24 was marked as \"remote\"",
+      "title_am": "የ2026-11-24 አተንደንስዎ \"በርቀት\" ተብሎ ተመዝግቧል",
+      "link": "/attendance",
+      "is_read": false,
+      "created_at": "2026-11-25T05:45:34.071Z"
+    },
+    {
+      "id": "not-mwvp9l6a-4ary7",
+      "user_id": "u-ustaz-1",
+      "target_role": null,
+      "title_en": "Reply from Admin: Classroom projector check",
+      "title_am": "ከአድሚን የተላከ መልስ፦ Classroom projector check",
+      "link": "/notifications",
+      "is_read": false,
+      "created_at": "2026-11-25T05:45:34.066Z"
+    },
+    {
+      "id": "not-mwvp9l20-jd4wa",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "Direct message from Ustaz Fuad Seid (ustaz): Classroom projector check",
+      "title_am": "ከUstaz Fuad Seid (ustaz) ቀጥታ መልዕክት፦ Classroom projector check",
+      "link": "/notifications",
+      "is_read": false,
+      "created_at": "2026-11-25T05:45:33.912Z"
+    },
+    {
+      "id": "not-mwvp9l1u-pn3yq",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New plan submitted by Ustaz Fuad Seid",
+      "title_am": "በUstaz Fuad Seid አዲስ እቅድ ቀርቧል",
+      "link": "/submissions/sub-mwvp9l1u-mz1w6",
+      "is_read": false,
+      "created_at": "2026-11-25T05:45:33.906Z"
+    },
+    {
+      "id": "not-mwvp9l1o-8k67m",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "Ustaz Fuad Seid checked in (present) at 08:15",
+      "title_am": "Ustaz Fuad Seid አተንደንስ መዝግቧል (ተገኝቷል) · 08:15",
+      "link": "/attendance",
+      "is_read": false,
+      "created_at": "2026-11-25T05:45:33.900Z"
+    },
+    {
+      "id": "not-mwv2s9l2-zy5no",
+      "user_id": "u-student-1",
+      "target_role": null,
+      "title_en": "Class time (11:00) with Ustaz Fuad Seid! Join link: https://meet.google.com/alhuda-ustaz-fuad-noon",
+      "title_am": "የክፍልዎ ሰዓት (11:00) ከUstaz Fuad Seid ጋር ደርሷል! ቀጥታ የMeeting ሊንክ፦ https://meet.google.com/alhuda-ustaz-fuad-noon",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-24T19:16:14.342Z"
+    },
+    {
+      "id": "not-mwv2s9l2-x667i",
+      "user_id": "u-student-1",
+      "target_role": null,
+      "title_en": "Assigned to Ustaz Fuad Seid (11:00–12:00). Meeting link auto-delivers at class time.",
+      "title_am": "ክፍት ሰዓት ካላቸው Ustaz Fuad Seid (11:00–12:00) ጋር ተመድበዋል። ሰዓትዎ ሲደርስ ሊንኩ በቀጥታ ይላክልዎታል።",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-24T19:16:14.342Z"
+    },
+    {
+      "id": "not-mwv2s9gp-s1nbj",
+      "user_id": "u-student-1",
+      "target_role": null,
+      "title_en": "Class time (14:30) with Ustaza Sumeya Nasir! Join link: https://meet.google.com/alhuda-ustaza-sumeya-pm",
+      "title_am": "የክፍልዎ ሰዓት (14:30) ከUstaza Sumeya Nasir ጋር ደርሷል! ቀጥታ የMeeting ሊንክ፦ https://meet.google.com/alhuda-ustaza-sumeya-pm",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-24T19:16:14.185Z"
+    },
+    {
+      "id": "not-mwv2s9ec-xfcsc",
+      "user_id": "u-student-1",
+      "target_role": null,
+      "title_en": "Assigned to Ustaza Sumeya Nasir (14:30–15:15). Meeting link auto-delivers at class time.",
+      "title_am": "ክፍት ሰዓት ካላቸው Ustaza Sumeya Nasir (14:30–15:15) ጋር ተመድበዋል። ሰዓትዎ ሲደርስ ሊንኩ በቀጥታ ይላክልዎታል።",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-24T19:16:14.100Z"
+    },
+    {
+      "id": "not-mwv2s9c1-q0hm6",
+      "user_id": "u-student-1",
+      "target_role": null,
+      "title_en": "Class time (11:00) with Ustaz Fuad Seid! Join link: https://meet.google.com/alhuda-ustaz-fuad-noon",
+      "title_am": "የክፍልዎ ሰዓት (11:00) ከUstaz Fuad Seid ጋር ደርሷል! ቀጥታ የMeeting ሊንክ፦ https://meet.google.com/alhuda-ustaz-fuad-noon",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-24T19:16:14.017Z"
+    },
+    {
+      "id": "not-mwv2s9c1-pgxuu",
+      "user_id": "u-student-1",
+      "target_role": null,
+      "title_en": "Assigned to Ustaz Fuad Seid (11:00–12:00). Meeting link auto-delivers at class time.",
+      "title_am": "ክፍት ሰዓት ካላቸው Ustaz Fuad Seid (11:00–12:00) ጋር ተመድበዋል። ሰዓትዎ ሲደርስ ሊንኩ በቀጥታ ይላክልዎታል።",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-24T19:16:14.017Z"
+    },
+    {
+      "id": "not-1",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New weekly report submitted by Yusuf Ibrahim",
+      "title_am": "በዩሱፍ ኢብራሂም አዲስ ሳምንታዊ ሪፖርት ቀርቧል",
+      "link": "/submissions/sub-1",
+      "is_read": false,
+      "created_at": "2026-11-22T15:37:20.919Z"
+    },
+    {
+      "id": "not-2",
+      "user_id": null,
+      "target_role": "owner",
+      "title_en": "Monthly plan submitted by Hanna Tesfaye",
+      "title_am": "በሃና ተስፋዬ ወርሃዊ እቅድ ቀርቧል",
+      "link": "/submissions/sub-2",
+      "is_read": false,
+      "created_at": "2026-11-20T15:37:20.919Z"
+    },
+    {
+      "id": "not-3",
+      "user_id": "u-student-1",
+      "target_role": "student",
+      "title_en": "Tajwid Module 1 Assessment result posted: 88/100",
+      "title_am": "የተጅዊድ ሞጁል 1 ፈተና ውጤት ተለጥፏል፦ 88/100",
+      "link": "/my-exams",
+      "is_read": false,
+      "created_at": "2026-11-19T15:37:20.919Z"
+    },
+    {
+      "id": "not-4",
+      "user_id": null,
+      "target_role": "finance",
+      "title_en": "Pending student registration: Hayat Usman",
+      "title_am": "ማጽደቅ የሚጠብቅ የተማሪ ምዝገባ፦ ሀያት ኡስማን",
+      "link": "/students",
+      "is_read": false,
+      "created_at": "2026-11-21T15:37:20.919Z"
+    }
+  ],
+  "aiStudentChecks": [
+    {
+      "id": "aic-1",
+      "user_id": "u-sup-1",
+      "input": "Redwan missed 4 morning sessions due to work shift changes. Amina improved her Tajwid fluency score from 62% to 74%.",
+      "result": {
+        "summary": "One student (Redwan) shows immediate retention risk due to shift conflicts; Amina is progressing well.",
+        "atRisk": [
+          {
+            "name": "Redwan",
+            "risk": "high",
+            "reason": "Missed 4 consecutive morning sessions following a work schedule change."
+          }
+        ],
+        "tips": [
+          "Contact Redwan to offer Group B evening session transfer before full dropout.",
+          "Acknowledge Amina’s 12% score gain during weekly check-in."
+        ]
+      },
+      "created_at": "2026-11-17T15:37:20.919Z"
+    }
+  ],
+  "aiFollowupReviews": [],
+  "studyProgressByUser": {
+    "u-student-1": {
+      "user_id": "u-student-1",
+      "cards": {
+        "q1": {
+          "ease": 2.65,
+          "interval": 24,
+          "reps": 4,
+          "due": 1796744240919,
+          "lastRated": 1795361840919
+        },
+        "q2": {
+          "ease": 2.5,
+          "interval": 10,
+          "reps": 3,
+          "due": 1795880240919,
+          "lastRated": 1795275440919
+        },
+        "q3": {
+          "ease": 2.5,
+          "interval": 21,
+          "reps": 4,
+          "due": 1796485040919,
+          "lastRated": 1795361840919
+        },
+        "q7": {
+          "ease": 2.3,
+          "interval": 1,
+          "reps": 1,
+          "due": 1795444640919,
+          "lastRated": 1795275440919
+        },
+        "q11": {
+          "ease": 2.5,
+          "interval": 3,
+          "reps": 2,
+          "due": 1795441040919,
+          "lastRated": 1795102640919
+        }
+      },
+      "results": [
+        {
+          "qId": "q1",
+          "correct": true,
+          "ts": 1795361840919
+        },
+        {
+          "qId": "q2",
+          "correct": true,
+          "ts": 1795361840919
+        },
+        {
+          "qId": "q3",
+          "correct": true,
+          "ts": 1795361840919
+        },
+        {
+          "qId": "q7",
+          "correct": false,
+          "ts": 1795275440919
+        },
+        {
+          "qId": "q11",
+          "correct": true,
+          "ts": 1795189040919
+        },
+        {
+          "qId": "q1",
+          "correct": true,
+          "ts": 1795448463750
+        }
+      ],
+      "streak": 4,
+      "lastStudyDay": "2026-11-23",
+      "read": [
+        "arkan-islam",
+        "arkan-iman",
+        "mukallaf",
+        "wudu-fard"
+      ],
+      "bookPage": 18,
+      "audioPos": {
+        "sefina-part-01": 260,
+        "sefina-part-07": 108,
+        "sefina-full": 2,
+        "sefina-part-02": 2
+      },
+      "updated_at": "2026-11-23T16:02:03.278Z"
+    }
+  },
+  "studyContentReviews": {
+    "sec:arkan-islam": {
+      "id": "sec:arkan-islam",
+      "status": "approved",
+      "edited_data": null,
+      "updated_by": "u-qa",
+      "updated_at": "2026-11-18T15:37:20.919Z"
+    },
+    "q:q1": {
+      "id": "q:q1",
+      "status": "approved",
+      "edited_data": null,
+      "updated_by": "u-qa",
+      "updated_at": "2026-11-18T15:37:20.919Z"
+    }
+  },
+  "studyReviewNotes": [
+    {
+      "id": "srn-1",
+      "item_id": "sec:arkan-islam",
+      "author_id": "u-qa",
+      "author_name": "Fetiya Hassan",
+      "body": "Arabic Matn diacritics and Amharic translation verified with Ustaz Ahmed Umer lesson recording.",
+      "created_at": "2026-11-18T15:37:20.919Z"
+    }
+  ],
+  "studyExamSettings": {
+    "price": 200,
+    "payment_instructions": "Telebirr: 0911-200-103 (Alfewz Center) / CBE: 1000-4528-91021 — ክፍያ ከፈጸሙ በኋላ የደረሰኝ ቁጥር (Transaction ID) እዚህ ያስገቡ።",
+    "updated_by": "u-finance",
+    "updated_at": "2026-11-08T15:37:20.920Z"
+  },
+  "studyExamPayments": [
+    {
+      "id": "spay-1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "phone": "+251 912 340 001",
+      "transaction_ref": "TLB-884120",
+      "amount": 200,
+      "status": "approved",
+      "reviewer_note": "Verified via Telebirr statement",
+      "reviewed_by": "u-finance",
+      "reviewed_at": "2026-11-16T15:37:20.920Z",
+      "created_at": "2026-11-15T15:37:20.920Z"
+    },
+    {
+      "id": "spay-2",
+      "user_id": "st-2",
+      "full_name": "Amina Siraj",
+      "phone": "+251 912 340 002",
+      "transaction_ref": "CBE-331904",
+      "amount": 200,
+      "status": "pending",
+      "reviewer_note": null,
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "created_at": "2026-11-22T15:37:20.920Z"
+    }
+  ],
+  "studyExamAttempts": [
+    {
+      "id": "satt-mwv2iclm-nhn6d",
+      "user_id": "u-owner",
+      "full_name": "Audit Test",
+      "phone": "0911000000",
+      "feedback": "Audit verification",
+      "total_questions": 1,
+      "correct_count": 0,
+      "score_pct": 0,
+      "is_full": true,
+      "responses": [
+        {
+          "qId": "q1",
+          "selected": "x",
+          "correct": false
+        }
+      ],
+      "certificate_issued_at": null,
+      "created_at": "2026-11-24T19:08:31.690Z"
+    },
+    {
+      "id": "satt-1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "phone": "+251 912 340 001",
+      "feedback": "የሰፊነቱ አነ-ነጃ ኪታብ ትምህርት በድምፅና በአነባበብ በጣም ግልጽ ነበር።",
+      "total_questions": 100,
+      "correct_count": 89,
+      "score_pct": 89,
+      "is_full": true,
+      "responses": [],
+      "certificate_issued_at": "2026-11-20T15:37:20.920Z",
+      "created_at": "2026-11-20T15:37:20.920Z"
+    }
+  ],
+  "studyEvents": [
+    {
+      "id": "sev-mwv2iclm-2h632",
+      "user_id": "u-owner",
+      "full_name": "Sheikh Abdulkerim Mohammed",
+      "event_type": "exam_submit",
+      "target": "satt-mwv2iclm-nhn6d",
+      "meta": {
+        "scorePct": 0,
+        "isFull": true,
+        "certificate": false
+      },
+      "created_at": "2026-11-24T19:08:31.690Z"
+    },
+    {
+      "id": "sev-mwtgdm6h-jbw5q",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T16:01:13.097Z"
+    },
+    {
+      "id": "sev-mwtgc49r-aun45",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "17",
+      "created_at": "2026-11-23T16:00:03.231Z"
+    },
+    {
+      "id": "sev-mwtgam4n-92opj",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "16",
+      "created_at": "2026-11-23T15:58:53.063Z"
+    },
+    {
+      "id": "sev-mwtgaagn-nl8k1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:37.943Z"
+    },
+    {
+      "id": "sev-mwtgaacd-row6m",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "21",
+      "created_at": "2026-11-23T15:58:37.789Z"
+    },
+    {
+      "id": "sev-mwtga97q-0xhb6",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:36.326Z"
+    },
+    {
+      "id": "sev-mwtga95a-wty4x",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "1",
+      "created_at": "2026-11-23T15:58:36.238Z"
+    },
+    {
+      "id": "sev-mwtga8lu-uy0s2",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:35.538Z"
+    },
+    {
+      "id": "sev-mwtga8gz-243r5",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "1",
+      "created_at": "2026-11-23T15:58:35.363Z"
+    },
+    {
+      "id": "sev-mwtga7se-q38jw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:34.478Z"
+    },
+    {
+      "id": "sev-mwtga7m1-6l4fk",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "1",
+      "created_at": "2026-11-23T15:58:34.249Z"
+    },
+    {
+      "id": "sev-mwtga6zb-l2mwq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:33.431Z"
+    },
+    {
+      "id": "sev-mwtga6xu-dx2mt",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "1",
+      "created_at": "2026-11-23T15:58:33.378Z"
+    },
+    {
+      "id": "sev-mwtga5xb-xstdz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:32.063Z"
+    },
+    {
+      "id": "sev-mwtga5vc-dwo5f",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "1",
+      "created_at": "2026-11-23T15:58:31.992Z"
+    },
+    {
+      "id": "sev-mwtg9z62-4ypbz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:23.306Z"
+    },
+    {
+      "id": "sev-mwtg9yzt-notbs",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:58:23.081Z"
+    },
+    {
+      "id": "sev-mwtg9x40-b9au8",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:20.640Z"
+    },
+    {
+      "id": "sev-mwtg9x1j-13mlk",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "6",
+      "created_at": "2026-11-23T15:58:20.551Z"
+    },
+    {
+      "id": "sev-mwtg9vvw-df90h",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:19.052Z"
+    },
+    {
+      "id": "sev-mwtg9vp4-f1lca",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "1",
+      "created_at": "2026-11-23T15:58:18.808Z"
+    },
+    {
+      "id": "sev-mwtg9tmj-mpgut",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:16.123Z"
+    },
+    {
+      "id": "sev-mwtg9tkx-wte9c",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "13",
+      "created_at": "2026-11-23T15:58:16.065Z"
+    },
+    {
+      "id": "sev-mwtg9tgl-ujsxf",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "14",
+      "created_at": "2026-11-23T15:58:15.909Z"
+    },
+    {
+      "id": "sev-mwtg9tfe-egpdl",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:15.866Z"
+    },
+    {
+      "id": "sev-mwtg9tbh-mupjg",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "14",
+      "created_at": "2026-11-23T15:58:15.725Z"
+    },
+    {
+      "id": "sev-mwtg9t8d-j5swu",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:15.613Z"
+    },
+    {
+      "id": "sev-mwtg9t6k-agx69",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "13",
+      "created_at": "2026-11-23T15:58:15.548Z"
+    },
+    {
+      "id": "sev-mwtg9t2h-guxex",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "14",
+      "created_at": "2026-11-23T15:58:15.401Z"
+    },
+    {
+      "id": "sev-mwtg9t0h-pfzf9",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:15.329Z"
+    },
+    {
+      "id": "sev-mwtg9swh-3s072",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "14",
+      "created_at": "2026-11-23T15:58:15.185Z"
+    },
+    {
+      "id": "sev-mwtg9st9-4gpdw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:15.069Z"
+    },
+    {
+      "id": "sev-mwtg9srg-a6i8d",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "14",
+      "created_at": "2026-11-23T15:58:15.004Z"
+    },
+    {
+      "id": "sev-mwtg9s01-bfvq5",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:58:14.017Z"
+    },
+    {
+      "id": "sev-mwtg9ry9-4rpt9",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "14",
+      "created_at": "2026-11-23T15:58:13.953Z"
+    },
+    {
+      "id": "sev-mwtg93zl-06260",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:57:42.897Z"
+    },
+    {
+      "id": "sev-mwtg93v3-ghu2w",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:57:42.735Z"
+    },
+    {
+      "id": "sev-mwtg93nd-s6t3i",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:57:42.457Z"
+    },
+    {
+      "id": "sev-mwtg93nb-tpnbw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-01",
+      "meta": {
+        "positionSec": 419
+      },
+      "created_at": "2026-11-23T15:57:42.455Z"
+    },
+    {
+      "id": "sev-mwtg7c03-oomg9",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:19.971Z"
+    },
+    {
+      "id": "sev-mwtg7bu3-clb92",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:19.755Z"
+    },
+    {
+      "id": "sev-mwtg7bt7-cmcbc",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:19.723Z"
+    },
+    {
+      "id": "sev-mwtg7bqh-8hog2",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:19.625Z"
+    },
+    {
+      "id": "sev-mwtg7blr-988e1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:19.455Z"
+    },
+    {
+      "id": "sev-mwtg7bkb-7v6g7",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:19.403Z"
+    },
+    {
+      "id": "sev-mwtg7bg0-g5fox",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:19.248Z"
+    },
+    {
+      "id": "sev-mwtg7be9-3a81c",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:19.185Z"
+    },
+    {
+      "id": "sev-mwtg7baw-gvtd6",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:19.064Z"
+    },
+    {
+      "id": "sev-mwtg7b6y-r2kqi",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:18.922Z"
+    },
+    {
+      "id": "sev-mwtg7b5j-4e8of",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:18.871Z"
+    },
+    {
+      "id": "sev-mwtg7b00-f9xdb",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:18.672Z"
+    },
+    {
+      "id": "sev-mwtg7ayw-x4yb0",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:18.632Z"
+    },
+    {
+      "id": "sev-mwtg7awr-w96mn",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:18.555Z"
+    },
+    {
+      "id": "sev-mwtg7arg-5rm0g",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:18.364Z"
+    },
+    {
+      "id": "sev-mwtg7apm-b9r0x",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:18.298Z"
+    },
+    {
+      "id": "sev-mwtg79yn-mhc6b",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:17.327Z"
+    },
+    {
+      "id": "sev-mwtg79x4-txf0q",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:17.272Z"
+    },
+    {
+      "id": "sev-mwtg79sf-638ff",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:17.103Z"
+    },
+    {
+      "id": "sev-mwtg78op-so966",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:15.673Z"
+    },
+    {
+      "id": "sev-mwtg78ja-7oxpa",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:15.478Z"
+    },
+    {
+      "id": "sev-mwtg78hd-felcw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:15.409Z"
+    },
+    {
+      "id": "sev-mwtg78fl-56zkn",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:15.345Z"
+    },
+    {
+      "id": "sev-mwtg789s-hj2gm",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:15.136Z"
+    },
+    {
+      "id": "sev-mwtg788s-s1c28",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:15.100Z"
+    },
+    {
+      "id": "sev-mwtg782d-do74m",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:14.869Z"
+    },
+    {
+      "id": "sev-mwtg7816-z0btx",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:14.826Z"
+    },
+    {
+      "id": "sev-mwtg77w9-c4fh5",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:14.649Z"
+    },
+    {
+      "id": "sev-mwtg77u8-spgav",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:14.576Z"
+    },
+    {
+      "id": "sev-mwtg77s6-vb759",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:14.502Z"
+    },
+    {
+      "id": "sev-mwtg77n1-6xzt5",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:14.317Z"
+    },
+    {
+      "id": "sev-mwtg77lp-yz55o",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:14.269Z"
+    },
+    {
+      "id": "sev-mwtg77gl-ecct3",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:14.085Z"
+    },
+    {
+      "id": "sev-mwtg77fm-ciixg",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:14.050Z"
+    },
+    {
+      "id": "sev-mwtg77bh-nobda",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:13.901Z"
+    },
+    {
+      "id": "sev-mwtg7786-gurjr",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:13.782Z"
+    },
+    {
+      "id": "sev-mwtg772c-ybhwf",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:13.572Z"
+    },
+    {
+      "id": "sev-mwtg7714-m3j88",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:13.528Z"
+    },
+    {
+      "id": "sev-mwtg76xc-18ybq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:13.392Z"
+    },
+    {
+      "id": "sev-mwtg76u7-gzpwj",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:13.279Z"
+    },
+    {
+      "id": "sev-mwtg76s6-e82bw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:13.206Z"
+    },
+    {
+      "id": "sev-mwtg76mq-rem41",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:13.010Z"
+    },
+    {
+      "id": "sev-mwtg76l9-nx738",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:12.957Z"
+    },
+    {
+      "id": "sev-mwtg76fl-3hbbg",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:12.753Z"
+    },
+    {
+      "id": "sev-mwtg7601-q0rs9",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:12.193Z"
+    },
+    {
+      "id": "sev-mwtg75v0-tldfc",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:12.012Z"
+    },
+    {
+      "id": "sev-mwtg75sh-nlfzr",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:11.921Z"
+    },
+    {
+      "id": "sev-mwtg75of-50s49",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:11.775Z"
+    },
+    {
+      "id": "sev-mwtg75lz-11pa8",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:11.687Z"
+    },
+    {
+      "id": "sev-mwtg75kt-850sk",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:11.645Z"
+    },
+    {
+      "id": "sev-mwtg75fz-kjm3g",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:11.471Z"
+    },
+    {
+      "id": "sev-mwtg75d4-wr2yq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:11.368Z"
+    },
+    {
+      "id": "sev-mwtg75bo-q5n0u",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:11.316Z"
+    },
+    {
+      "id": "sev-mwtg756i-egx85",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:11.130Z"
+    },
+    {
+      "id": "sev-mwtg754t-sc8nz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:11.069Z"
+    },
+    {
+      "id": "sev-mwtg7538-uvu4l",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:11.012Z"
+    },
+    {
+      "id": "sev-mwtg74x9-g32n7",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:10.797Z"
+    },
+    {
+      "id": "sev-mwtg74wi-o4n2s",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:10.770Z"
+    },
+    {
+      "id": "sev-mwtg74b8-3d4m5",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:10.004Z"
+    },
+    {
+      "id": "sev-mwtg745k-w50g7",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:09.800Z"
+    },
+    {
+      "id": "sev-mwtg743x-h0hty",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:09.741Z"
+    },
+    {
+      "id": "sev-mwtg7426-b3xnw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:09.678Z"
+    },
+    {
+      "id": "sev-mwtg73xe-1q4qs",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:09.506Z"
+    },
+    {
+      "id": "sev-mwtg73wc-7vmtl",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:09.468Z"
+    },
+    {
+      "id": "sev-mwtg73r9-ub7w2",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:09.285Z"
+    },
+    {
+      "id": "sev-mwtg73p5-34r7u",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:09.209Z"
+    },
+    {
+      "id": "sev-mwtg73nb-t0h2p",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:56:09.143Z"
+    },
+    {
+      "id": "sev-mwtg73hv-wt4mq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:08.947Z"
+    },
+    {
+      "id": "sev-mwtg73gg-x126j",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:08.896Z"
+    },
+    {
+      "id": "sev-mwtg73ea-9x63p",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:08.818Z"
+    },
+    {
+      "id": "sev-mwtg739d-wyk4n",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:08.641Z"
+    },
+    {
+      "id": "sev-mwtg737l-plari",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:08.577Z"
+    },
+    {
+      "id": "sev-mwtg72u8-ae6so",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:08.096Z"
+    },
+    {
+      "id": "sev-mwtg72ng-w09md",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:07.852Z"
+    },
+    {
+      "id": "sev-mwtg71tq-0ex3r",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:56:06.782Z"
+    },
+    {
+      "id": "sev-mwtg71ox-j6nid",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:56:06.609Z"
+    },
+    {
+      "id": "sev-mwtg6qjn-99i4x",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:55:52.163Z"
+    },
+    {
+      "id": "sev-mwtg6qdz-tibbc",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "21",
+      "created_at": "2026-11-23T15:55:51.959Z"
+    },
+    {
+      "id": "sev-mwtg6pjj-pg38r",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:55:50.863Z"
+    },
+    {
+      "id": "sev-mwtg6pgg-t1rec",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "21",
+      "created_at": "2026-11-23T15:55:50.752Z"
+    },
+    {
+      "id": "sev-mwtg6o24-3b9zy",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:55:48.940Z"
+    },
+    {
+      "id": "sev-mwtg6nz4-gvtvo",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "21",
+      "created_at": "2026-11-23T15:55:48.832Z"
+    },
+    {
+      "id": "sev-mwtg6ldo-l9eht",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:55:45.468Z"
+    },
+    {
+      "id": "sev-mwtg6lbr-2o58i",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "21",
+      "created_at": "2026-11-23T15:55:45.399Z"
+    },
+    {
+      "id": "sev-mwtg600m-ilg04",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "20",
+      "created_at": "2026-11-23T15:55:17.782Z"
+    },
+    {
+      "id": "sev-mwtg4wa4-bs3q7",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:54:26.284Z"
+    },
+    {
+      "id": "sev-mwtg4w40-cr28w",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:54:26.064Z"
+    },
+    {
+      "id": "sev-mwtg4w3x-hhu8v",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-01",
+      "meta": {
+        "positionSec": 299
+      },
+      "created_at": "2026-11-23T15:54:26.061Z"
+    },
+    {
+      "id": "sev-mwtg41vw-32lkj",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "19",
+      "created_at": "2026-11-23T15:53:46.892Z"
+    },
+    {
+      "id": "sev-mwtg2jyl-vvaz5",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "18",
+      "created_at": "2026-11-23T15:52:37.005Z"
+    },
+    {
+      "id": "sev-mwtg0kmy-1vvx1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "16",
+      "created_at": "2026-11-23T15:51:04.570Z"
+    },
+    {
+      "id": "sev-mwtg0kmq-a8c7l",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "15",
+      "created_at": "2026-11-23T15:51:04.562Z"
+    },
+    {
+      "id": "sev-mwtg0jmt-aq6qz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-01",
+      "meta": {
+        "positionSec": 117
+      },
+      "created_at": "2026-11-23T15:51:03.269Z"
+    },
+    {
+      "id": "sev-mwtg0g8z-yj9jr",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-02",
+      "meta": {
+        "positionSec": 0
+      },
+      "created_at": "2026-11-23T15:50:58.883Z"
+    },
+    {
+      "id": "sev-mwtfzcoc-2omxc",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "58",
+      "created_at": "2026-11-23T15:50:07.596Z"
+    },
+    {
+      "id": "sev-mwtfzadl-gfpjx",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "48",
+      "created_at": "2026-11-23T15:50:04.617Z"
+    },
+    {
+      "id": "sev-mwtfz5yj-mb03j",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "28",
+      "created_at": "2026-11-23T15:49:58.891Z"
+    },
+    {
+      "id": "sev-mwtfz5te-ho5kz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "29",
+      "created_at": "2026-11-23T15:49:58.706Z"
+    },
+    {
+      "id": "sev-mwtfz5pr-03rnz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "30",
+      "created_at": "2026-11-23T15:49:58.575Z"
+    },
+    {
+      "id": "sev-mwtfz5ke-0vxyw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "31",
+      "created_at": "2026-11-23T15:49:58.382Z"
+    },
+    {
+      "id": "sev-mwtfz5fs-ekff2",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "32",
+      "created_at": "2026-11-23T15:49:58.216Z"
+    },
+    {
+      "id": "sev-mwtfz5aq-h4eyq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "33",
+      "created_at": "2026-11-23T15:49:58.034Z"
+    },
+    {
+      "id": "sev-mwtfz55w-f41my",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "34",
+      "created_at": "2026-11-23T15:49:57.860Z"
+    },
+    {
+      "id": "sev-mwtfz516-en1hq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "35",
+      "created_at": "2026-11-23T15:49:57.690Z"
+    },
+    {
+      "id": "sev-mwtfz4vx-i3r49",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "36",
+      "created_at": "2026-11-23T15:49:57.501Z"
+    },
+    {
+      "id": "sev-mwtfz4su-5n0nq",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "37",
+      "created_at": "2026-11-23T15:49:57.390Z"
+    },
+    {
+      "id": "sev-mwtfz4nd-b1mh9",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "38",
+      "created_at": "2026-11-23T15:49:57.193Z"
+    },
+    {
+      "id": "sev-mwtfz4i2-iepsw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "39",
+      "created_at": "2026-11-23T15:49:57.002Z"
+    },
+    {
+      "id": "sev-mwtfz4fh-inw89",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "40",
+      "created_at": "2026-11-23T15:49:56.909Z"
+    },
+    {
+      "id": "sev-mwtfz49f-zot07",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "41",
+      "created_at": "2026-11-23T15:49:56.691Z"
+    },
+    {
+      "id": "sev-mwtfz3l3-s34rs",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "42",
+      "created_at": "2026-11-23T15:49:55.815Z"
+    },
+    {
+      "id": "sev-mwtfz3if-w30d6",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "43",
+      "created_at": "2026-11-23T15:49:55.719Z"
+    },
+    {
+      "id": "sev-mwtfz3c8-rnuiw",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "44",
+      "created_at": "2026-11-23T15:49:55.496Z"
+    },
+    {
+      "id": "sev-mwtfz37p-gzr80",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "45",
+      "created_at": "2026-11-23T15:49:55.333Z"
+    },
+    {
+      "id": "sev-mwtfz351-z2gkx",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "46",
+      "created_at": "2026-11-23T15:49:55.237Z"
+    },
+    {
+      "id": "sev-mwtfz2zd-fzxkz",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "47",
+      "created_at": "2026-11-23T15:49:55.033Z"
+    },
+    {
+      "id": "sev-mwtfz2v5-74tvn",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "48",
+      "created_at": "2026-11-23T15:49:54.881Z"
+    },
+    {
+      "id": "sev-mwtfz2mc-wl446",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "49",
+      "created_at": "2026-11-23T15:49:54.564Z"
+    },
+    {
+      "id": "sev-mwtfz21z-w57sb",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "50",
+      "created_at": "2026-11-23T15:49:53.831Z"
+    },
+    {
+      "id": "sev-mwtfyxal-zoupk",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "51",
+      "created_at": "2026-11-23T15:49:47.661Z"
+    },
+    {
+      "id": "sev-mwtfyx5a-xs1ip",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "50",
+      "created_at": "2026-11-23T15:49:47.470Z"
+    },
+    {
+      "id": "sev-mwtfyx55-b7wrs",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-07",
+      "meta": {
+        "positionSec": 106
+      },
+      "created_at": "2026-11-23T15:49:47.465Z"
+    },
+    {
+      "id": "sev-mwtfxkgh-hrtf1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "51",
+      "created_at": "2026-11-23T15:48:44.369Z"
+    },
+    {
+      "id": "sev-mwtfw5a4-vm512",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "book_page",
+      "target": "50",
+      "created_at": "2026-11-23T15:47:38.044Z"
+    },
+    {
+      "id": "sev-mwtfw1zg-efhfs",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-07",
+      "meta": {
+        "positionSec": 2
+      },
+      "created_at": "2026-11-23T15:47:33.772Z"
+    },
+    {
+      "id": "sev-mwtfre7h-1jvng",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-01",
+      "meta": {
+        "positionSec": 115
+      },
+      "created_at": "2026-11-23T15:43:56.333Z"
+    },
+    {
+      "id": "sev-mwtfopgi-xv7uv",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-01",
+      "meta": {
+        "positionSec": 115
+      },
+      "created_at": "2026-11-23T15:41:50.946Z"
+    },
+    {
+      "id": "sev-mwtfnq7p-wcoec",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "quiz_answer",
+      "target": "q1",
+      "meta": {
+        "correct": true
+      },
+      "created_at": "2026-11-23T15:41:05.269Z"
+    },
+    {
+      "id": "sev-mwtfkele-4vg66",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-full",
+      "meta": {
+        "positionSec": 0
+      },
+      "created_at": "2026-11-23T15:38:30.242Z"
+    },
+    {
+      "id": "sev-mwtfk5qe-pqhml",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-07",
+      "meta": {
+        "positionSec": 0
+      },
+      "created_at": "2026-11-23T15:38:18.758Z"
+    },
+    {
+      "id": "sev-1",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "section_read",
+      "target": "wudu-fard",
+      "meta": {
+        "chapter": "wudu"
+      },
+      "created_at": "2026-11-22T15:37:20.920Z"
+    },
+    {
+      "id": "sev-2",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "audio_play",
+      "target": "sefina-part-01",
+      "meta": {
+        "positionSec": 115
+      },
+      "created_at": "2026-11-22T15:37:20.920Z"
+    },
+    {
+      "id": "sev-3",
+      "user_id": "u-student-1",
+      "full_name": "Abdurahman Jemal",
+      "event_type": "exam_submit",
+      "target": "satt-1",
+      "meta": {
+        "scorePct": 89,
+        "isFull": true
+      },
+      "created_at": "2026-11-20T15:37:20.920Z"
+    }
+  ],
+  "ustazSlots": [
+    {
+      "id": "slot-1",
+      "ustaz_id": "u-ustaz-1",
+      "label": "Morning Fajr Tajwid & Safina",
+      "start_time": "06:30",
+      "end_time": "07:15",
+      "days": [
+        "daily"
+      ],
+      "meeting_link": "https://meet.google.com/alhuda-ustaz-fuad-am",
+      "max_students": 6,
+      "is_active": true,
+      "created_at": "2026-10-25T19:16:13.908Z"
+    },
+    {
+      "id": "slot-2",
+      "ustaz_id": "u-ustaz-2",
+      "label": "Mid-Morning Fiqh & Qiraat",
+      "start_time": "09:30",
+      "end_time": "10:15",
+      "days": [
+        "daily"
+      ],
+      "meeting_link": "https://meet.google.com/alhuda-ustaza-sumeya-am",
+      "max_students": 6,
+      "is_active": true,
+      "created_at": "2026-10-27T19:16:13.908Z"
+    },
+    {
+      "id": "slot-3",
+      "ustaz_id": "u-ustaz-1",
+      "label": "Midday Direct Halaqah",
+      "start_time": "11:00",
+      "end_time": "12:00",
+      "days": [
+        "daily"
+      ],
+      "meeting_link": "https://meet.google.com/alhuda-ustaz-fuad-noon",
+      "max_students": 6,
+      "is_active": true,
+      "created_at": "2026-10-30T19:16:13.908Z"
+    },
+    {
+      "id": "slot-4",
+      "ustaz_id": "u-ustaz-2",
+      "label": "Afternoon Quran & Safina Review",
+      "start_time": "14:30",
+      "end_time": "15:15",
+      "days": [
+        "daily"
+      ],
+      "meeting_link": "https://meet.google.com/alhuda-ustaza-sumeya-pm",
+      "max_students": 6,
+      "is_active": true,
+      "created_at": "2026-11-04T19:16:13.908Z"
+    },
+    {
+      "id": "slot-5",
+      "ustaz_id": "u-ustaz-1",
+      "label": "Evening Hifz & Tafsir Circle",
+      "start_time": "19:00",
+      "end_time": "19:45",
+      "days": [
+        "daily"
+      ],
+      "meeting_link": "https://meet.google.com/alhuda-ustaz-fuad-eve",
+      "max_students": 6,
+      "is_active": true,
+      "created_at": "2026-11-09T19:16:13.908Z"
+    },
+    {
+      "id": "slot-6",
+      "ustaz_id": "u-ustaz-2",
+      "label": "Night Live Recitation Check",
+      "start_time": "21:00",
+      "end_time": "21:45",
+      "days": [
+        "daily"
+      ],
+      "meeting_link": "https://meet.google.com/alhuda-ustaza-sumeya-night",
+      "max_students": 6,
+      "is_active": true,
+      "created_at": "2026-11-12T19:16:13.908Z"
+    }
+  ],
+  "studentMeetingAssignments": [
+    {
+      "id": "assign-mwv2s9c1-due7y",
+      "student_user_id": "u-student-1",
+      "student_id": "st-1",
+      "ustaz_id": "u-ustaz-1",
+      "slot_id": "slot-3",
+      "scheduled_time": "11:00",
+      "end_time": "12:00",
+      "slot_label": "Midday Direct Halaqah",
+      "meeting_link": "https://meet.google.com/alhuda-ustaz-fuad-noon",
+      "last_link_sent_date": "2026-11-24",
+      "last_link_sent_at": "2026-11-24T19:16:14.342Z",
+      "assigned_at": "2026-11-24T19:16:14.017Z",
+      "updated_at": "2026-11-24T19:16:14.342Z"
+    },
+    {
+      "id": "assign-mwxvcxr0-jxjod",
+      "student_user_id": "u-st-mwxvcxoz-zibcz",
+      "student_id": "st-2",
+      "ustaz_id": "u-ustaz-2",
+      "slot_id": "slot-2",
+      "scheduled_time": "09:30",
+      "end_time": "10:15",
+      "slot_label": "Mid-Morning Fiqh & Qiraat",
+      "meeting_link": "https://meet.google.com/alhuda-ustaza-sumeya-am",
+      "last_link_sent_date": "2026-11-26",
+      "last_link_sent_at": "2026-11-26T18:11:40.380Z",
+      "assigned_at": "2026-11-26T18:11:40.380Z",
+      "updated_at": "2026-11-26T18:11:40.380Z"
+    }
+  ],
+  "staffAttendance": [
+    {
+      "id": "att-mwvp9l6f-r5b22",
+      "user_id": "u-qa",
+      "user_name": "Fetiya Hassan",
+      "role": "qa",
+      "date": "2026-11-24",
+      "status": "remote",
+      "check_in_time": "08:45",
+      "check_out_time": null,
+      "note": "Verified remote QA review",
+      "marked_by": "u-admin",
+      "created_at": "2026-11-25T05:45:34.071Z",
+      "updated_at": "2026-11-25T05:45:34.071Z"
+    },
+    {
+      "id": "att-mwvp9l44-ar1mh",
+      "user_id": "u-operator",
+      "user_name": "Bilal Ahmed",
+      "role": "operator",
+      "date": "2026-11-24",
+      "status": "present",
+      "check_in_time": "17:05",
+      "check_out_time": "17:05",
+      "note": "",
+      "marked_by": "u-operator",
+      "created_at": "2026-11-25T05:45:33.988Z",
+      "updated_at": "2026-11-25T05:45:33.988Z"
+    },
+    {
+      "id": "att-mwvp9l1o-nt4rt",
+      "user_id": "u-ustaz-1",
+      "user_name": "Ustaz Fuad Seid",
+      "role": "ustaz",
+      "date": "2026-11-24",
+      "status": "present",
+      "check_in_time": "08:15",
+      "check_out_time": null,
+      "note": "On campus verification",
+      "marked_by": "u-ustaz-1",
+      "created_at": "2026-11-25T05:45:33.900Z",
+      "updated_at": "2026-11-25T05:45:33.900Z"
+    },
+    {
+      "id": "att-1",
+      "user_id": "u-operator",
+      "user_name": "Bilal Ahmed",
+      "role": "operator",
+      "date": "2026-11-25",
+      "status": "present",
+      "check_in_time": "08:02",
+      "check_out_time": null,
+      "note": "Morning registration shift",
+      "marked_by": "u-operator",
+      "created_at": "2026-11-25T05:45:33.818Z",
+      "updated_at": "2026-11-25T05:45:33.818Z"
+    },
+    {
+      "id": "att-2",
+      "user_id": "u-media",
+      "user_name": "Selamawit Girma",
+      "role": "media_officer",
+      "date": "2026-11-25",
+      "status": "remote",
+      "check_in_time": "08:15",
+      "check_out_time": null,
+      "note": "Editing Telegram & audio lessons remotely",
+      "marked_by": "u-media",
+      "created_at": "2026-11-25T05:45:33.818Z",
+      "updated_at": "2026-11-25T05:45:33.818Z"
+    },
+    {
+      "id": "att-3",
+      "user_id": "u-sup-1",
+      "user_name": "Yusuf Ibrahim",
+      "role": "supervisor",
+      "date": "2026-11-25",
+      "status": "present",
+      "check_in_time": "07:55",
+      "check_out_time": null,
+      "note": "Group A & B follow-ups",
+      "marked_by": "u-sup-1",
+      "created_at": "2026-11-25T05:45:33.818Z",
+      "updated_at": "2026-11-25T05:45:33.818Z"
+    },
+    {
+      "id": "att-4",
+      "user_id": "u-ustaz-1",
+      "user_name": "Ustaz Fuad Seid",
+      "role": "ustaz",
+      "date": "2026-11-25",
+      "status": "present",
+      "check_in_time": "06:25",
+      "check_out_time": null,
+      "note": "Fajr & Midday live sessions",
+      "marked_by": "u-ustaz-1",
+      "created_at": "2026-11-25T05:45:33.818Z",
+      "updated_at": "2026-11-25T05:45:33.818Z"
+    },
+    {
+      "id": "att-5",
+      "user_id": "u-qa",
+      "user_name": "Fetiya Hassan",
+      "role": "qa",
+      "date": "2026-11-25",
+      "status": "late",
+      "check_in_time": "08:40",
+      "check_out_time": null,
+      "note": "Safinat quiz quality check",
+      "marked_by": "u-qa",
+      "created_at": "2026-11-25T05:45:33.818Z",
+      "updated_at": "2026-11-25T05:45:33.818Z"
+    }
+  ],
+  "staffMessages": [
+    {
+      "id": "smsg-mwvp9l20-du8kn",
+      "sender_id": "u-ustaz-1",
+      "sender_name": "Ustaz Fuad Seid",
+      "sender_role": "ustaz",
+      "target_role": "admin",
+      "subject": "Classroom projector check",
+      "body": "Please confirm room 2 status.",
+      "is_read": true,
+      "created_at": "2026-11-25T05:45:33.912Z",
+      "reply_body": "Checked and ready for class.",
+      "replied_by": "u-admin",
+      "replied_at": "2026-11-25T05:45:34.066Z"
+    },
+    {
+      "id": "smsg-1",
+      "sender_id": "u-operator",
+      "sender_name": "Bilal Ahmed",
+      "sender_role": "operator",
+      "target_role": "admin",
+      "subject": "New student wave ready for group placement",
+      "body": "6 newly registered students completed registration calls this morning and need group assignment.",
+      "is_read": false,
+      "created_at": "2026-11-25T05:45:33.818Z"
+    },
+    {
+      "id": "smsg-2",
+      "sender_id": "u-sup-1",
+      "sender_name": "Yusuf Ibrahim",
+      "sender_role": "supervisor",
+      "target_role": "admin",
+      "subject": "Weekly student follow-up report submitted",
+      "body": "Please review the weekly attendance and follow-up report sent to Admin.",
+      "is_read": false,
+      "created_at": "2026-11-24T05:45:33.818Z"
+    }
+  ],
+  "liveStream": {
+    "title_en": "Alfewz Direct Live Stream (StreamYard)",
+    "title_am": "ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+    "url": "https://streamyard.com/6nb4y3w24j",
+    "embed_url": "",
+    "is_live": true,
+    "updated_by": "u-admin",
+    "updated_at": "2026-11-27T14:42:32.392Z"
+  },
+  "e2eeKeys": {
+    "u-fb-mwvpbrw6-irfun": {
+      "user_id": "u-fb-mwvpbrw6-irfun",
+      "public_key": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "AC0YoXcuP4rzBgVTFvPIhz6eVQnfbHk634RXTNBjGq8",
+        "y": "C-d1awhFWUAo4BlhO47vMOYZyxaNAeOwXmxBjGJo7uA",
+        "ext": true
+      },
+      "fingerprint": "9A99-7DB0-1EF1-9835",
+      "updated_at": "2026-11-27T14:37:15.474Z"
+    }
+  },
+  "e2eeBackups": {},
+  "studentLoginLinks": [
+    {
+      "id": "slink-mwz1mil6-1q62b",
+      "token_hash": "1939361931de9963f9ca741cede46e11f37a689d756743cc1bf35b7a1273ab08",
+      "student_id": "st-1",
+      "user_id": "u-student-1",
+      "target_role": "student",
+      "created_by": "u-admin",
+      "created_at": "2026-11-27T13:54:51.162Z",
+      "expires_at": "2026-12-27T13:54:51.162Z",
+      "last_used_at": "2026-11-27T13:54:51.169Z",
+      "use_count": 1,
+      "revoked": true
+    },
+    {
+      "id": "slink-mwz1l7xv-yhl49",
+      "token_hash": "76f614af6a71500bf1d6d4c7f9531090f6c0c12adfa985f9a32f5ffe2c6dd3f5",
+      "student_id": "st-1",
+      "user_id": "u-student-1",
+      "target_role": "student",
+      "created_by": "u-admin",
+      "created_at": "2026-11-27T13:53:50.707Z",
+      "expires_at": "2026-12-27T13:53:50.707Z",
+      "last_used_at": "2026-11-27T13:53:50.714Z",
+      "use_count": 1,
+      "revoked": true
+    },
+    {
+      "id": "slink-mwz1delu-wworm",
+      "token_hash": "f39856705d7a97dfe21a764abab1a0198636eb5d449790d3fe2f8b8521cdf8c6",
+      "student_id": null,
+      "user_id": "u-mwz1deki-kw1vy",
+      "target_role": "ustaz",
+      "created_by": "u-admin",
+      "created_at": "2026-11-27T13:47:46.098Z",
+      "expires_at": "2026-12-27T13:47:46.098Z",
+      "last_used_at": "2026-11-27T13:47:46.104Z",
+      "use_count": 1,
+      "revoked": true
+    },
+    {
+      "id": "slink-mwxvcxrd-i8tlq",
+      "token_hash": "309062f3142ad4eae08aaa04092da4adbed32dd1c312433dbed2612780a53fc7",
+      "student_id": "st-1",
+      "user_id": "u-student-1",
+      "created_by": "u-admin",
+      "created_at": "2026-11-26T18:11:40.393Z",
+      "expires_at": "2026-12-26T18:11:40.393Z",
+      "last_used_at": null,
+      "use_count": 0,
+      "revoked": true
+    },
+    {
+      "id": "slink-mwxvcxqr-z5wde",
+      "token_hash": "cd11816c8d84f5f1f0c94376a7929df1754ab1de16d1c47954b92e6b581c725c",
+      "student_id": "st-2",
+      "user_id": "u-st-mwxvcxoz-zibcz",
+      "created_by": "u-admin",
+      "created_at": "2026-11-26T18:11:40.371Z",
+      "expires_at": "2026-12-26T18:11:40.371Z",
+      "last_used_at": "2026-11-26T18:11:40.380Z",
+      "use_count": 1,
+      "revoked": true
+    }
+  ]
+}
