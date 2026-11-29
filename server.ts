@@ -11,6 +11,11 @@ import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
 import { isValidRole, perms, submissionTarget } from './src/shared/roles.ts';
 import type {
   AccountRecord,
+  BlogPost,
+  CenterComment,
+  CenterMediaItem,
+  CenterPresetImageKey,
+  CenterProfile,
   Course,
   E2eeEncryptedBackup,
   E2eeEnvelope,
@@ -868,12 +873,95 @@ function ensureStudentAssignedAndCheckLink(
 }
 
 async function startServer() {
+  const publicSubmissionsLimiter = new Map<string, { count: number; resetAt: number }>();
+
+  function checkPublicSubmissionRateLimit(ipKey: string): boolean {
+    const now = Date.now();
+    if (publicSubmissionsLimiter.size > 1000) {
+      for (const [k, v] of publicSubmissionsLimiter.entries()) {
+        if (now > v.resetAt) publicSubmissionsLimiter.delete(k);
+      }
+    }
+    const entry = publicSubmissionsLimiter.get(ipKey);
+    if (!entry || now > entry.resetAt) {
+      publicSubmissionsLimiter.set(ipKey, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (entry.count >= 15) return false;
+    entry.count += 1;
+    return true;
+  }
+
+  function sanitizePublicHttpUrl(raw: unknown, maxLen = 500): string {
+    const str = String(raw ?? '').trim().slice(0, maxLen);
+    if (!str) return '';
+    if (str.startsWith('/')) return str;
+    try {
+      const parsed = new URL(str);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      return '';
+    }
+    return '';
+  }
+
+  function sanitizeSlug(raw: unknown): string {
+    const cleaned = String(raw ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80);
+    return cleaned || `post-${Date.now().toString(36)}`;
+  }
+
+  const VALID_PRESETS: CenterPresetImageKey[] = [
+    'hero_classroom',
+    'live_studio',
+    'library_kitab',
+    'hifz_circle',
+    'logo',
+  ];
+
+  function sanitizePresetKey(raw: unknown): CenterPresetImageKey {
+    const key = String(raw ?? '').trim() as CenterPresetImageKey;
+    return VALID_PRESETS.includes(key) ? key : 'hero_classroom';
+  }
+
+  function applyPublicWebsiteCors(req: Request, res: Response, next: NextFunction): void {
+    const allowedEnv = (process.env.ALLOWED_WEBSITE_ORIGINS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+
+    if (allowedEnv.length === 0) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    } else if (reqOrigin && allowedEnv.includes(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
+
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  }
+
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   app.use((_req, res, next) => {
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self)');
     next();
   });
+  // Route-scoped CORS strictly limited to unauthenticated public & live-watch endpoints
+  app.use('/api/public', applyPublicWebsiteCors);
+  app.use('/api/live/public', applyPublicWebsiteCors);
 
   // Auth & setup endpoints
   app.get('/api/auth/setup-status', (_req, res) => {
@@ -961,7 +1049,7 @@ async function startServer() {
       return;
     }
     if (!account.roles.includes(role)) {
-      res.status(403).json({ error: 'WRONG_ROLE' });
+      res.status(403).json({ error: 'WRONG_ROLE', allowedRoles: account.roles });
       return;
     }
     if (pwCheck.needsRehash && typeof password === 'string') {
@@ -1143,7 +1231,7 @@ async function startServer() {
           account.roles.push(role);
         }
         if (!account.roles.includes(role)) {
-          res.status(403).json({ error: 'WRONG_ROLE' });
+          res.status(403).json({ error: 'WRONG_ROLE', allowedRoles: account.roles });
           return;
         }
       }
@@ -4559,7 +4647,7 @@ async function startServer() {
     res.json({ liveStream: db.liveStream });
   });
 
-  app.get('/api/live/ice-config', requireAuth, (_req: AuthedRequest, res) => {
+  const buildIceServers = () => {
     const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
@@ -4578,7 +4666,15 @@ async function startServer() {
         ...(process.env.TURN_CREDENTIAL ? { credential: process.env.TURN_CREDENTIAL } : {}),
       });
     }
-    res.json({ iceServers });
+    return iceServers;
+  };
+
+  app.get('/api/live/ice-config', requireAuth, (_req: AuthedRequest, res) => {
+    res.json({ iceServers: buildIceServers() });
+  });
+
+  app.get('/api/live/public/ice-config', (_req, res) => {
+    res.json({ iceServers: buildIceServers() });
   });
 
   app.post('/api/live/host/state', requireAuth, (req: AuthedRequest, res) => {
@@ -5330,6 +5426,728 @@ async function startServer() {
       viewerMuted: liveMuteAllViewers || liveMutedUserIds.has(user.id),
       viewerStageAllowed: liveBroadcast.active && isViewerStageAllowed(user.id),
     });
+  });
+
+  const isGuestPeerId = (raw: string): boolean => /^guest-[a-zA-Z0-9_-]{4,64}$/.test(raw);
+
+  app.get('/api/live/public/poll', (req, res) => {
+    const peerId = String(req.query.peerId ?? 'preview').trim();
+    const isGuest = isGuestPeerId(peerId);
+    if (!isGuest && peerId !== 'preview') {
+      res.status(400).json({ error: 'Invalid peerId' });
+      return;
+    }
+
+    const db = loadDb();
+    pruneLiveBroadcastState();
+    const publicStream = {
+      title_en: db.liveStream.title_en,
+      title_am: db.liveStream.title_am,
+      embed_url: db.liveStream.is_live ? db.liveStream.embed_url ?? '' : '',
+      is_live: db.liveStream.is_live,
+      updated_at: db.liveStream.updated_at,
+    };
+
+    if (!db.liveStream.is_live) {
+      res.json({
+        liveStream: publicStream,
+        signals: [],
+        hostActive: false,
+        sessionId: '',
+        hostName: '',
+        mode: 'camera',
+        quality: 'hd',
+        hostMicMuted: false,
+        startedAt: 0,
+        relayAvailable: false,
+        relaySessionId: '',
+        relayMimeType: '',
+        relayEpoch: 0,
+        universalRelayAvailable: false,
+        viewerCount: 0,
+        annotations: [],
+        annotationRevision: liveAnnotationRev,
+        activePoll: serializeLivePoll(liveActivePoll, 'guest'),
+      });
+      return;
+    }
+
+    if (isGuest) {
+      liveViewers.set(peerId, {
+        id: peerId,
+        userId: peerId,
+        name: 'Guest Viewer',
+        role: 'student',
+        lastSeen: Date.now(),
+      });
+    }
+
+    const signals = isGuest ? (liveSignals.get(peerId) ?? []) : [];
+    if (isGuest) {
+      liveSignals.set(peerId, []);
+    }
+    const roster = getUniqueViewerRoster();
+    res.json({
+      liveStream: publicStream,
+      signals,
+      hostActive: liveBroadcast.active,
+      sessionId: liveBroadcast.sessionId,
+      hostName: liveBroadcast.hostName,
+      mode: liveBroadcast.mode,
+      quality: liveBroadcast.quality,
+      hostMicMuted: liveBroadcast.hostMicMuted,
+      startedAt: liveBroadcast.startedAt,
+      relayAvailable: Boolean(liveBroadcast.active && liveRelay.initChunk && liveRelay.chunks.length > 0),
+      relaySessionId: liveRelay.sessionId,
+      relayMimeType: liveRelay.mimeType,
+      relayEpoch: liveRelay.epoch,
+      universalRelayAvailable: Boolean(
+        liveBroadcast.active &&
+          (liveUniversalRelay.frameSeq > 0 || liveUniversalRelay.audioChunks.length > 0)
+      ),
+      viewerCount: roster.count,
+      annotations: liveAnnotations,
+      annotationRevision: liveAnnotationRev,
+      activePoll: serializeLivePoll(liveActivePoll, 'guest'),
+    });
+  });
+
+  app.post('/api/live/public/signal', (req, res) => {
+    const { fromId, toId, type, payload } = (req.body ?? {}) as {
+      fromId?: string;
+      toId?: string;
+      type?: LiveSignalMsg['type'];
+      payload?: unknown;
+    };
+    if (!fromId || !isGuestPeerId(fromId) || toId !== 'host') {
+      res.status(400).json({ error: 'Invalid guest signal target' });
+      return;
+    }
+    if (type !== 'viewer-join' && type !== 'answer' && type !== 'ice' && type !== 'viewer-leave') {
+      res.status(403).json({ error: 'Unsupported guest signal type' });
+      return;
+    }
+
+    const db = loadDb();
+    if (!db.liveStream.is_live || !liveBroadcast.active) {
+      res.json({ ok: false, hostActive: false });
+      return;
+    }
+
+    if (type === 'viewer-leave') {
+      liveViewers.delete(fromId);
+      liveSignals.delete(fromId);
+    } else {
+      liveViewers.set(fromId, {
+        id: fromId,
+        userId: fromId,
+        name: 'Guest Viewer',
+        role: 'student',
+        lastSeen: Date.now(),
+      });
+    }
+
+    enqueueLiveSignal('host', {
+      fromId,
+      fromUserId: fromId,
+      fromName: 'Guest Viewer',
+      fromPubKey: undefined,
+      type,
+      payload,
+    });
+    res.json({ ok: true, hostActive: liveBroadcast.active });
+  });
+
+  app.get('/api/live/public/relay/pull', (req, res) => {
+    const db = loadDb();
+    pruneLiveBroadcastState();
+    if (!db.liveStream.is_live || !liveBroadcast.active || !liveRelay.initChunk) {
+      res.json({
+        active: false,
+        sessionId: '',
+        epoch: 0,
+        mimeType: '',
+        latestSeq: -1,
+        needKeyframe: false,
+        chunks: [],
+      });
+      return;
+    }
+    const peerId = String(req.query.peerId ?? '').trim();
+    if (isGuestPeerId(peerId)) {
+      liveViewers.set(peerId, {
+        id: peerId,
+        userId: peerId,
+        name: 'Guest Viewer',
+        role: 'student',
+        lastSeen: Date.now(),
+      });
+    }
+    const reqSession = String(req.query.sessionId ?? '').trim();
+    const afterSeq = Number(req.query.afterSeq ?? -1);
+    const reqEpochRaw = req.query.epoch !== undefined ? Number(req.query.epoch) : -1;
+    const epochMismatch =
+      Number.isFinite(reqEpochRaw) && reqEpochRaw >= 0 && reqEpochRaw !== liveRelay.epoch;
+    const isFreshStart =
+      !Number.isFinite(afterSeq) ||
+      afterSeq < 0 ||
+      reqSession !== liveRelay.sessionId ||
+      epochMismatch;
+    const latestSeq = liveRelay.chunks.length > 0 ? liveRelay.chunks[liveRelay.chunks.length - 1].seq : 0;
+
+    if (isFreshStart) {
+      if (liveRelay.chunks.length > 3 && Date.now() - liveRelay.lastResetAt > 4000) {
+        liveRelay.needKeyframe = true;
+      }
+      const tailChunks = liveRelay.chunks.slice(-4).map((c) => ({
+        seq: c.seq,
+        b64: c.data.toString('base64'),
+      }));
+      res.json({
+        active: true,
+        sessionId: liveRelay.sessionId,
+        epoch: liveRelay.epoch,
+        mimeType: liveRelay.mimeType,
+        latestSeq,
+        needKeyframe: liveRelay.needKeyframe,
+        initB64: liveRelay.initChunk.toString('base64'),
+        chunks: tailChunks,
+      });
+      return;
+    }
+
+    const nextChunks = liveRelay.chunks
+      .filter((c) => c.seq > afterSeq)
+      .map((c) => ({ seq: c.seq, b64: c.data.toString('base64') }));
+
+    res.json({
+      active: true,
+      sessionId: liveRelay.sessionId,
+      epoch: liveRelay.epoch,
+      mimeType: liveRelay.mimeType,
+      latestSeq,
+      needKeyframe: liveRelay.needKeyframe,
+      chunks: nextChunks,
+    });
+  });
+
+  app.get('/api/live/public/relay/av', (req, res) => {
+    const db = loadDb();
+    pruneLiveBroadcastState();
+    if (!db.liveStream.is_live || !liveBroadcast.active) {
+      res.json({
+        active: false,
+        sessionId: '',
+        mode: 'camera',
+        frameSeq: 0,
+        frameMime: 'image/jpeg',
+        latestAudioSeq: 0,
+        audioChunks: [],
+      });
+      return;
+    }
+    const peerId = String(req.query.peerId ?? '').trim();
+    if (isGuestPeerId(peerId)) {
+      liveViewers.set(peerId, {
+        id: peerId,
+        userId: peerId,
+        name: 'Guest Viewer',
+        role: 'student',
+        lastSeen: Date.now(),
+      });
+    }
+    liveUniversalRelay.requestedUntil = Date.now() + 12_000;
+    const reqSession = String(req.query.sessionId ?? '').trim();
+    const afterFrameSeq = Number(req.query.afterFrameSeq ?? 0);
+    const afterAudioSeq = Number(req.query.afterAudioSeq ?? -1);
+    const sid = liveUniversalRelay.sessionId || liveBroadcast.sessionId;
+    const isFreshSession = reqSession !== sid;
+    const sendFrame =
+      Boolean(liveUniversalRelay.frameB64) &&
+      (isFreshSession || !Number.isFinite(afterFrameSeq) || liveUniversalRelay.frameSeq > afterFrameSeq);
+    const isFreshAudio =
+      isFreshSession || !Number.isFinite(afterAudioSeq) || afterAudioSeq < 0;
+    const audioChunks = (
+      isFreshAudio
+        ? liveUniversalRelay.audioChunks.slice(-4)
+        : liveUniversalRelay.audioChunks.filter((c) => c.seq > afterAudioSeq)
+    ).map((c) => ({ seq: c.seq, sampleRate: c.sampleRate, b64: c.b64 }));
+
+    res.json({
+      active: true,
+      sessionId: sid,
+      mode: liveBroadcast.mode,
+      frameSeq: liveUniversalRelay.frameSeq,
+      frameMime: liveUniversalRelay.frameMime,
+      ...(sendFrame ? { frameB64: liveUniversalRelay.frameB64 } : {}),
+      latestAudioSeq: liveUniversalRelay.audioSeq,
+      audioChunks,
+    });
+  });
+
+  // =========================================================================
+  // Public Website Showcase, Blog, Media, Testimonials & Registration APIs
+  // =========================================================================
+  function buildPublicSitePayload(db: ReturnType<typeof loadDb>) {
+    pruneLiveBroadcastState();
+    return {
+      centerProfile: db.centerProfile,
+      blogPosts: [...(db.blogPosts ?? [])]
+        .filter((p) => p.status === 'published')
+        .sort((a, b) => (a.published_at < b.published_at ? 1 : -1)),
+      mediaItems: [...(db.centerMedia ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
+      comments: [...(db.centerComments ?? [])]
+        .filter((c) => c.status === 'approved')
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
+      courses: (db.courses ?? [])
+        .filter((c) => c.is_active)
+        .map((c) => ({
+          id: c.id,
+          title: c.title,
+          level: c.level,
+          description: c.description,
+        })),
+      liveStream: {
+        title_en: db.liveStream.title_en,
+        title_am: db.liveStream.title_am,
+        is_live: db.liveStream.is_live,
+        embed_url: db.liveStream.is_live ? db.liveStream.embed_url ?? '' : '',
+        hostActive: liveBroadcast.active,
+        updated_at: db.liveStream.updated_at,
+      },
+    };
+  }
+
+  app.get('/api/public/site-bundle', (_req, res) => {
+    const db = loadDb();
+    res.json(buildPublicSitePayload(db));
+  });
+
+  app.get('/api/public/blog', (req, res) => {
+    const db = loadDb();
+    const slug = typeof req.query.slug === 'string' ? req.query.slug.trim() : '';
+    const published = [...(db.blogPosts ?? [])]
+      .filter((p) => p.status === 'published')
+      .sort((a, b) => (a.published_at < b.published_at ? 1 : -1));
+    if (slug) {
+      const post = published.find((p) => p.slug === slug || p.id === slug) ?? null;
+      if (!post) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      res.json({ post });
+      return;
+    }
+    res.json({ posts: published });
+  });
+
+  app.get('/api/public/media', (_req, res) => {
+    const db = loadDb();
+    const items = [...(db.centerMedia ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    res.json({ mediaItems: items });
+  });
+
+  app.get('/api/public/comments', (_req, res) => {
+    const db = loadDb();
+    const approved = [...(db.centerComments ?? [])]
+      .filter((c) => c.status === 'approved')
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    res.json({ comments: approved });
+  });
+
+  app.post('/api/public/comments', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`comment:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many submissions. Please wait a minute and try again.' });
+      return;
+    }
+    const { author_name, author_role_label, rating, message } = (req.body ?? {}) as {
+      author_name?: string;
+      author_role_label?: string;
+      rating?: number;
+      message?: string;
+    };
+    const cleanName = (author_name ?? '').trim().slice(0, 80);
+    const cleanMsg = (message ?? '').trim().slice(0, 800);
+    const cleanRole = (author_role_label ?? '').trim().slice(0, 80) || 'Community Visitor';
+    const numRating = Math.min(5, Math.max(1, Math.trunc(Number(rating) || 5)));
+
+    if (cleanName.length < 2 || cleanMsg.length < 4) {
+      res.status(400).json({ error: 'Name and comment message are required.' });
+      return;
+    }
+
+    const db = loadDb();
+    const comment: CenterComment = {
+      id: makeId('cmt'),
+      author_name: cleanName,
+      author_role_label: cleanRole,
+      rating: numRating,
+      message: cleanMsg,
+      status: 'pending',
+      reply_text: '',
+      created_at: new Date().toISOString(),
+    };
+    db.centerComments.unshift(comment);
+
+    for (const targetRole of ['admin', 'media_officer', 'owner'] as Role[]) {
+      pushNotification(db, {
+        target_role: targetRole,
+        title_en: `New website comment awaiting review from ${cleanName}`,
+        title_am: `ከ${cleanName} አዲስ የድረገጽ አስተያየት ማጽደቅ ይጠብቃል`,
+        link: '/website',
+      });
+    }
+    saveDb();
+    res.status(201).json({ ok: true, id: comment.id, status: comment.status });
+  });
+
+  app.post('/api/public/students/register', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`reg:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many registration requests. Please try again shortly.' });
+      return;
+    }
+
+    const {
+      full_name,
+      phone,
+      course_id,
+      paid_months,
+      remaining_lessons,
+      preferred_start_time,
+      preferred_end_time,
+      preferred_time_note,
+    } = (req.body ?? {}) as {
+      full_name?: string;
+      phone?: string;
+      course_id?: string;
+      paid_months?: number | string;
+      remaining_lessons?: string;
+      preferred_start_time?: string;
+      preferred_end_time?: string;
+      preferred_time_note?: string;
+    };
+
+    const cleanName = (full_name ?? '').trim().slice(0, 140);
+    const cleanPhone = (phone ?? '').trim().slice(0, 40);
+    if (cleanName.length < 2 || cleanPhone.length < 6) {
+      res.status(400).json({ error: 'Full name and valid phone number are required.' });
+      return;
+    }
+
+    const db = loadDb();
+    const normalizedPhone = cleanPhone.replace(/\s+/g, '');
+    const fiveMinAgo = Date.now() - 5 * 60_000;
+    const duplicate = db.students.find(
+      (s) =>
+        s.status === 'pending' &&
+        s.source === 'website' &&
+        s.phone.replace(/\s+/g, '') === normalizedPhone &&
+        Date.parse(s.created_at) > fiveMinAgo
+    );
+    if (duplicate) {
+      res.status(200).json({
+        ok: true,
+        duplicate: true,
+        referenceCode: duplicate.id.toUpperCase(),
+        studentName: duplicate.full_name,
+      });
+      return;
+    }
+
+    const cleanCourseId = course_id && db.courses.some((c) => c.id === course_id) ? course_id : null;
+    const cleanPaidMonths = sanitizePaidMonths(paid_months) ?? 1;
+    const cleanPrefStart = sanitizeTimeHHMM(preferred_start_time);
+    const cleanPrefEnd = sanitizeTimeHHMM(preferred_end_time);
+
+    const student: Student = {
+      id: makeId('st'),
+      full_name: cleanName,
+      phone: cleanPhone,
+      group_id: null,
+      ustaz_id: null,
+      course_id: cleanCourseId,
+      status: 'pending',
+      referrer_id: null,
+      registered_by: null,
+      source: 'website',
+      start_date: new Date().toISOString().slice(0, 10),
+      paid_months: cleanPaidMonths,
+      remaining_lessons: (remaining_lessons ?? '').trim().slice(0, 500) || null,
+      preferred_start_time: cleanPrefStart,
+      preferred_end_time: cleanPrefEnd,
+      preferred_time_note: (preferred_time_note ?? '').trim().slice(0, 200) || null,
+      created_at: new Date().toISOString(),
+    };
+
+    db.students.unshift(student);
+    for (const targetRole of ['finance', 'admin', 'owner'] as Role[]) {
+      pushNotification(db, {
+        target_role: targetRole,
+        title_en: `New Website student registration: ${student.full_name}`,
+        title_am: `ከድረገጽ አዲስ ተማሪ ተመዝግቧል፦ ${student.full_name}`,
+        link: '/students?status=pending',
+      });
+    }
+    saveDb();
+
+    res.status(201).json({
+      ok: true,
+      referenceCode: student.id.toUpperCase(),
+      studentName: student.full_name,
+    });
+  });
+
+  // =========================================================================
+  // Authenticated Website & Blogger CMS Management (/api/website/*)
+  // =========================================================================
+  app.get('/api/website/manage', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const websiteStudents = db.students
+      .filter((s) => s.source === 'website')
+      .slice(0, 100)
+      .map((s) => ({
+        id: s.id,
+        full_name: s.full_name,
+        phone: s.phone,
+        course_id: s.course_id,
+        status: s.status,
+        preferred_start_time: s.preferred_start_time ?? null,
+        preferred_end_time: s.preferred_end_time ?? null,
+        created_at: s.created_at,
+      }));
+    res.json({
+      centerProfile: db.centerProfile,
+      blogPosts: [...(db.blogPosts ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
+      mediaItems: [...(db.centerMedia ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
+      comments: [...(db.centerComments ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
+      websiteStudents,
+    });
+  });
+
+  app.put('/api/website/profile', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const body = (req.body ?? {}) as Partial<CenterProfile>;
+    db.centerProfile = {
+      name_en: String(body.name_en ?? db.centerProfile.name_en).trim().slice(0, 140) || db.centerProfile.name_en,
+      name_am: String(body.name_am ?? db.centerProfile.name_am).trim().slice(0, 140) || db.centerProfile.name_am,
+      tagline_en: String(body.tagline_en ?? db.centerProfile.tagline_en).trim().slice(0, 240),
+      tagline_am: String(body.tagline_am ?? db.centerProfile.tagline_am).trim().slice(0, 240),
+      about_en: String(body.about_en ?? db.centerProfile.about_en).trim().slice(0, 2500),
+      about_am: String(body.about_am ?? db.centerProfile.about_am).trim().slice(0, 2500),
+      phone: String(body.phone ?? db.centerProfile.phone).trim().slice(0, 60),
+      email: String(body.email ?? db.centerProfile.email).trim().slice(0, 120),
+      address_en: String(body.address_en ?? db.centerProfile.address_en).trim().slice(0, 200),
+      address_am: String(body.address_am ?? db.centerProfile.address_am).trim().slice(0, 200),
+      website_url: sanitizePublicHttpUrl(body.website_url ?? db.centerProfile.website_url, 240),
+      telegram_url: sanitizePublicHttpUrl(body.telegram_url ?? db.centerProfile.telegram_url, 240),
+      youtube_url: sanitizePublicHttpUrl(body.youtube_url ?? db.centerProfile.youtube_url, 240),
+      updated_at: new Date().toISOString(),
+    };
+    saveDb();
+    res.json({ centerProfile: db.centerProfile });
+  });
+
+  app.post('/api/website/blog', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    const user = req.authUser!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const body = (req.body ?? {}) as Partial<BlogPost>;
+    const titleEn = (body.title_en ?? '').trim().slice(0, 200);
+    const titleAm = (body.title_am ?? '').trim().slice(0, 200);
+    if (!titleEn && !titleAm) {
+      res.status(400).json({ error: 'Blog title (EN or AM) is required' });
+      return;
+    }
+    const db = loadDb();
+    const nowIso = new Date().toISOString();
+    const baseSlug = sanitizeSlug(body.slug || titleEn || titleAm);
+    const uniqueSlug = db.blogPosts.some((p) => p.slug === baseSlug)
+      ? `${baseSlug}-${Date.now().toString(36).slice(-4)}`
+      : baseSlug;
+    const post: BlogPost = {
+      id: makeId('blog'),
+      slug: uniqueSlug,
+      title_en: titleEn || titleAm,
+      title_am: titleAm || titleEn,
+      excerpt_en: (body.excerpt_en ?? '').trim().slice(0, 400),
+      excerpt_am: (body.excerpt_am ?? '').trim().slice(0, 400),
+      body_en: (body.body_en ?? '').trim().slice(0, 12000),
+      body_am: (body.body_am ?? '').trim().slice(0, 12000),
+      category: (body.category ?? 'Academy').trim().slice(0, 60) || 'Academy',
+      cover_image_url: sanitizePublicHttpUrl(body.cover_image_url, 500),
+      preset_image: sanitizePresetKey(body.preset_image),
+      author_name: (body.author_name ?? user.full_name ?? 'Alfewz Editorial').trim().slice(0, 100),
+      status: body.status === 'draft' ? 'draft' : 'published',
+      published_at: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    db.blogPosts.unshift(post);
+    saveDb();
+    res.status(201).json({ post });
+  });
+
+  app.patch('/api/website/blog/:id', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const post = db.blogPosts.find((p) => p.id === req.params.id);
+    if (!post) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    const body = (req.body ?? {}) as Partial<BlogPost>;
+    if (body.title_en !== undefined) post.title_en = String(body.title_en).trim().slice(0, 200) || post.title_en;
+    if (body.title_am !== undefined) post.title_am = String(body.title_am).trim().slice(0, 200) || post.title_am;
+    if (body.excerpt_en !== undefined) post.excerpt_en = String(body.excerpt_en).trim().slice(0, 400);
+    if (body.excerpt_am !== undefined) post.excerpt_am = String(body.excerpt_am).trim().slice(0, 400);
+    if (body.body_en !== undefined) post.body_en = String(body.body_en).trim().slice(0, 12000);
+    if (body.body_am !== undefined) post.body_am = String(body.body_am).trim().slice(0, 12000);
+    if (body.category !== undefined) post.category = String(body.category).trim().slice(0, 60) || 'Academy';
+    if (body.cover_image_url !== undefined) post.cover_image_url = sanitizePublicHttpUrl(body.cover_image_url, 500);
+    if (body.preset_image !== undefined) post.preset_image = sanitizePresetKey(body.preset_image);
+    if (body.author_name !== undefined) post.author_name = String(body.author_name).trim().slice(0, 100) || post.author_name;
+    if (body.status === 'published' || body.status === 'draft') {
+      if (post.status !== 'published' && body.status === 'published') {
+        post.published_at = new Date().toISOString();
+      }
+      post.status = body.status;
+    }
+    post.updated_at = new Date().toISOString();
+    saveDb();
+    res.json({ post });
+  });
+
+  app.delete('/api/website/blog/:id', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const before = db.blogPosts.length;
+    db.blogPosts = db.blogPosts.filter((p) => p.id !== req.params.id);
+    if (db.blogPosts.length === before) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/website/media', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    const user = req.authUser!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const body = (req.body ?? {}) as Partial<CenterMediaItem>;
+    const type = body.type === 'video' ? 'video' : 'photo';
+    const titleEn = (body.title_en ?? '').trim().slice(0, 160);
+    const titleAm = (body.title_am ?? '').trim().slice(0, 160);
+    if (!titleEn && !titleAm) {
+      res.status(400).json({ error: 'Media title is required' });
+      return;
+    }
+    const cleanPhotoUrl = sanitizePublicHttpUrl(body.url, 500);
+    const cleanVideoUrl = sanitizePublicHttpUrl(body.video_url, 500);
+    if (type === 'video' && !cleanVideoUrl) {
+      res.status(400).json({ error: 'Valid https:// video URL (YouTube, Vimeo, or MP4) is required' });
+      return;
+    }
+    const db = loadDb();
+    const item: CenterMediaItem = {
+      id: makeId('med'),
+      type,
+      title_en: titleEn || titleAm,
+      title_am: titleAm || titleEn,
+      description_en: (body.description_en ?? '').trim().slice(0, 400),
+      description_am: (body.description_am ?? '').trim().slice(0, 400),
+      url: cleanPhotoUrl,
+      video_url: cleanVideoUrl,
+      preset_image: sanitizePresetKey(body.preset_image),
+      created_by: user.id,
+      created_at: new Date().toISOString(),
+    };
+    db.centerMedia.unshift(item);
+    saveDb();
+    res.status(201).json({ item });
+  });
+
+  app.delete('/api/website/media/:id', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const before = db.centerMedia.length;
+    db.centerMedia = db.centerMedia.filter((m) => m.id !== req.params.id);
+    if (db.centerMedia.length === before) {
+      res.status(404).json({ error: 'Media item not found' });
+      return;
+    }
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.patch('/api/website/comments/:id', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const cmt = db.centerComments.find((c) => c.id === req.params.id);
+    if (!cmt) {
+      res.status(404).json({ error: 'Comment not found' });
+      return;
+    }
+    const { status, reply_text } = (req.body ?? {}) as { status?: string; reply_text?: string };
+    if (status === 'approved' || status === 'rejected' || status === 'pending') {
+      cmt.status = status;
+    }
+    if (reply_text !== undefined) {
+      cmt.reply_text = String(reply_text).trim().slice(0, 500);
+    }
+    saveDb();
+    res.json({ comment: cmt });
+  });
+
+  app.delete('/api/website/comments/:id', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!perms.manageWebsiteContent(role)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const before = db.centerComments.length;
+    db.centerComments = db.centerComments.filter((c) => c.id !== req.params.id);
+    if (db.centerComments.length === before) {
+      res.status(404).json({ error: 'Comment not found' });
+      return;
+    }
+    saveDb();
+    res.json({ ok: true });
   });
 
   // Staff Attendance (Self check-in/out + Admin/Owner roster & monthly summary)

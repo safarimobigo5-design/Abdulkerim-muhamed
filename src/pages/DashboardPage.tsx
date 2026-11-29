@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Bell, Clock, ExternalLink, FileText, GraduationCap, Mail, Phone, Radio, UserCheck, Users, Video } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
 import { Card, PageHeader, ROLE_ICONS, StatCard, StatusTag } from '../components/ui.tsx';
 import { apiFetch, formatDate, getClientLocalClock, useAppData } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
@@ -26,6 +27,7 @@ const TAB_PATH: Record<NavTab, string> = {
   notifications: 'notifications',
   meetings: 'meetings',
   liveStream: 'live',
+  websiteCms: 'website',
   studyHome: 'study',
   studyLibrary: 'study/library',
   studyBook: 'study/book',
@@ -333,10 +335,18 @@ export function DashboardPage() {
           </Card>
         )}
 
+      {role !== 'admin' &&
+        role !== 'owner' &&
+        data.liveStream?.is_live &&
+        (Boolean(data.liveHostActive) || Boolean(data.liveStream.embed_url)) && (
+          <div className="mt-6">
+            <PublicLivePlayer compact hideWhenOffline fullViewTo={`/app/${role}/live`} />
+          </div>
+        )}
+
       {data.liveStream &&
         (role === 'admin' ||
-          role === 'owner' ||
-          (data.liveStream.is_live && (Boolean(data.liveHostActive) || Boolean(data.liveStream.embed_url)))) && (
+          role === 'owner') && (
           <Card className="mt-6 border-rose-500/35 bg-rose-500/5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">

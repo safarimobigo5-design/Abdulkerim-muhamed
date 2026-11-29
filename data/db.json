@@ -186,6 +186,36 @@
       "userId": "u-fb-mwvpbrw6-irfun",
       "role": "admin",
       "createdAt": "2026-11-27T14:37:12.521Z"
+    },
+    "9778347aa1e8a7d5136c6e658550269d2eb158fd6eacb6ee": {
+      "userId": "u-owner",
+      "role": "owner",
+      "createdAt": "2026-11-29T15:01:14.167Z"
+    },
+    "34ae2c9eb30a59db68a5b68e0d0c5685a9f58599e4b67ea0": {
+      "userId": "u-student-1",
+      "role": "student",
+      "createdAt": "2026-11-29T15:01:14.221Z"
+    },
+    "56a0dfe166180df559d773ee3672b432de9f1ffe5829b63e": {
+      "userId": "u-ustaz-1",
+      "role": "ustaz",
+      "createdAt": "2026-11-29T15:01:14.284Z"
+    },
+    "86432b23e98bfbadd1e6e2a644c71bc157ef7636cd238d22": {
+      "userId": "u-sup-1",
+      "role": "supervisor",
+      "createdAt": "2026-11-29T15:01:14.338Z"
+    },
+    "160bcf1d542ad82a9d2d25cca32859b3af679e260dc1c778": {
+      "userId": "u-finance",
+      "role": "finance",
+      "createdAt": "2026-11-29T15:01:14.397Z"
+    },
+    "5c8a4ee0cac1cfc8a6a0fd9699af42685ecd36ed1e7146bc": {
+      "userId": "u-admin",
+      "role": "admin",
+      "createdAt": "2026-11-29T15:03:13.802Z"
     }
   },
   "courses": [
@@ -947,6 +977,76 @@
     }
   ],
   "notifications": [
+    {
+      "id": "not-mx1nyuia-yt0kv",
+      "user_id": null,
+      "target_role": "owner",
+      "title_en": "New website comment awaiting review from Verification Visitor",
+      "title_am": "ከVerification Visitor አዲስ የድረገጽ አስተያየት ማጽደቅ ይጠብቃል",
+      "link": "/website",
+      "is_read": false,
+      "created_at": "2026-11-29T09:55:50.386Z"
+    },
+    {
+      "id": "not-mx1nyuia-qqchk",
+      "user_id": null,
+      "target_role": "media_officer",
+      "title_en": "New website comment awaiting review from Verification Visitor",
+      "title_am": "ከVerification Visitor አዲስ የድረገጽ አስተያየት ማጽደቅ ይጠብቃል",
+      "link": "/website",
+      "is_read": false,
+      "created_at": "2026-11-29T09:55:50.386Z"
+    },
+    {
+      "id": "not-mx1nyuia-s8c1n",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New website comment awaiting review from Verification Visitor",
+      "title_am": "ከVerification Visitor አዲስ የድረገጽ አስተያየት ማጽደቅ ይጠብቃል",
+      "link": "/website",
+      "is_read": false,
+      "created_at": "2026-11-29T09:55:50.386Z"
+    },
+    {
+      "id": "not-mx1nyui4-t6nqz",
+      "user_id": null,
+      "target_role": "owner",
+      "title_en": "New Website student registration: Verification Test Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ ተመዝግቧል፦ Verification Test Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T09:55:50.380Z"
+    },
+    {
+      "id": "not-mx1nyui4-5f7wi",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New Website student registration: Verification Test Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ ተመዝግቧል፦ Verification Test Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T09:55:50.380Z"
+    },
+    {
+      "id": "not-mx1nyui4-3996g",
+      "user_id": null,
+      "target_role": "finance",
+      "title_en": "New Website student registration: Verification Test Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ ተመዝግቧል፦ Verification Test Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T09:55:50.380Z"
+    },
+    {
+      "id": "not-mx1nsbdn-6tb61",
+      "user_id": "u-st-mwxvcxoz-zibcz",
+      "target_role": null,
+      "title_en": "Class time (09:30) with Ustaza Sumeya Nasir! Join link: https://meet.google.com/alhuda-ustaza-sumeya-am",
+      "title_am": "የክፍልዎ ሰዓት (09:30) ከUstaza Sumeya Nasir ጋር ደርሷል! ቀጥታ የMeeting ሊንክ፦ https://meet.google.com/alhuda-ustaza-sumeya-am",
+      "link": "/meetings",
+      "is_read": false,
+      "created_at": "2026-11-29T09:50:45.659Z"
+    },
     {
       "id": "not-mwz3bue5-53pgm",
       "user_id": null,
@@ -3053,10 +3153,10 @@
       "end_time": "10:15",
       "slot_label": "Mid-Morning Fiqh & Qiraat",
       "meeting_link": "https://meet.google.com/alhuda-ustaza-sumeya-am",
-      "last_link_sent_date": "2026-11-26",
-      "last_link_sent_at": "2026-11-26T18:11:40.380Z",
+      "last_link_sent_date": "2026-11-29",
+      "last_link_sent_at": "2026-11-29T09:50:45.659Z",
       "assigned_at": "2026-11-26T18:11:40.380Z",
-      "updated_at": "2026-11-26T18:11:40.380Z"
+      "updated_at": "2026-11-29T09:50:45.659Z"
     }
   ],
   "staffAttendance": [
@@ -3218,7 +3318,7 @@
     "embed_url": "",
     "is_live": true,
     "updated_by": "u-admin",
-    "updated_at": "2026-11-27T14:42:32.392Z"
+    "updated_at": "2026-11-29T15:03:13.802Z"
   },
   "e2eeKeys": {
     "u-fb-mwvpbrw6-irfun": {
@@ -3232,6 +3332,18 @@
       },
       "fingerprint": "9A99-7DB0-1EF1-9835",
       "updated_at": "2026-11-27T14:37:15.474Z"
+    },
+    "u-admin": {
+      "user_id": "u-admin",
+      "public_key": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "g9LaFK0HnIVvY-uUQohZaSCDBBSEZjzgsW6AvyC7sRo",
+        "y": "Ol0-Sseyoqr6NFybbtVO2khRpD4ys0zxuqzodgxeo5Q",
+        "ext": true
+      },
+      "fingerprint": "96A9-28B3-77E6-0B4A",
+      "updated_at": "2026-11-29T15:02:05.001Z"
     }
   },
   "e2eeBackups": {},
@@ -3298,6 +3410,164 @@
       "last_used_at": "2026-11-26T18:11:40.380Z",
       "use_count": 1,
       "revoked": true
+    }
+  ],
+  "centerProfile": {
+    "name_en": "Alfewz Academy",
+    "name_am": "አል-ፈውዝ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል",
+    "tagline_en": "Structured Quran Memorization, Tajwid & Classical Sciences",
+    "tagline_am": "ስርዓት ያለው የቁርዓን ሂፍዝ፣ ተጅዊድ እና የኪታብ ትምህርት",
+    "about_en": "Alfewz Academy serves dedicated learners across Ethiopia and the diaspora with daily live Ustaz instruction, structured Tajwid & Fiqh cohorts, weekly supervisor follow-up, and direct platform study tools.",
+    "about_am": "አል-ፈውዝ ማዕከል በኢትዮጵያና በውጭ አገር ለሚገኙ ተማሪዎች በቀጥታ የኡስታዝ ክትትል፣ በተደራጀ የተጅዊድ እና የፊቅህ ስርዓተ-ትምህርት እንዲሁም በሳምንታዊ የተቆጣጣሪ ድጋፍ ጥራት ያለው የዲን ትምህርት ይሰጣል።",
+    "phone": "+251 911 200 101",
+    "email": "info@alfewzacademy.et",
+    "address_en": "Addis Ababa, Ethiopia · Online Worldwide",
+    "address_am": "አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ",
+    "website_url": "",
+    "telegram_url": "https://t.me/alfewzacademy",
+    "youtube_url": "",
+    "updated_at": "2026-11-29T09:55:42.543Z"
+  },
+  "blogPosts": [
+    {
+      "id": "blog-1",
+      "slug": "structured-tajwid-journey",
+      "title_en": "How Daily 25-Minute Ustaz Sessions Build Lasting Quran Fluency",
+      "title_am": "በየቀኑ የ25 ደቂቃ የኡስታዝ ክትትል ዘላቂ የቁርዓን ንባብ ጥራትን እንዴት ይገነባል?",
+      "excerpt_en": "Consistency beats marathon cramming. Inside our morning and evening cohort structure pairing live Ustaz slots with weekly supervisor check-ins.",
+      "excerpt_am": "ቀጣይነት ከአንድ ቀን ረዥም ንባብ ይበልጣል። የጠዋት እና የማታ ክፍለ-ጊዜያችን ከኡስታዝ እና ከተቆጣጣሪ ድጋፍ ጋር እንዴት እንደሚሰራ ይመልከቱ።",
+      "body_en": "Learning Makharij and Sifat accurately requires immediate oral feedback from a qualified teacher. At Alfewz Academy, every approved student receives a dedicated time window matched to their schedule.\n\nEach session focuses on concise revision of yesterday’s portion, targeted correction on the new lesson, and clear homework logged by your supervisor so parents and adult learners never lose momentum.",
+      "body_am": "መኻሪጅ እና ሲፋትን በትክክል ለመማር ብቁ ከሆነ ኡስታዝ ቀጥተኛ እርማት ማግኘት ወሳኝ ነው። በአል-ፈውዝ ማዕከል እያንዳንዱ የጸደቀ ተማሪ ከሚመቸው ሰዓት ጋር የተገናኘ የኡስታዝ ክፍለ ጊዜ ይመደብለታል።\n\nበእያንዳንዱ ክፍለ ጊዜ የትላንቱን ክለሳ፣ የአዲሱን ትምህርት ትክክለኛ ንባብ እና የነገውን የቤት ስራ በተደራጀ መልኩ ይከታተላሉ።",
+      "category": "Academics",
+      "cover_image_url": "",
+      "preset_image": "hero_classroom",
+      "author_name": "Sheikh Abdulkerim Mohammed",
+      "status": "published",
+      "published_at": "2026-11-25T09:55:42.543Z",
+      "created_at": "2026-11-25T09:55:42.543Z",
+      "updated_at": "2026-11-25T09:55:42.543Z"
+    },
+    {
+      "id": "blog-2",
+      "slug": "direct-live-classes-on-web",
+      "title_en": "Joining Alfewz Live Gatherings Straight From Our Website",
+      "title_am": "የአል-ፈውዝ ቀጥታ ትምህርቶችን ያለምንም ተጨማሪ አፕ ከድረገጻችን በቀጥታ መከታተል",
+      "excerpt_en": "Students, parents, and community members can now watch weekly Tafsir and Fiqh broadcasts directly in the browser.",
+      "excerpt_am": "ተማሪዎች፣ ወላጆች እና ማህበረሰቡ ሳምንታዊ የተፍሲር እና የፊቅህ ቀጥታ ስርጭቶችን ያለምንም መግቢያ ችግር በቀጥታ መከታተል ይችላሉ።",
+      "body_en": "Our teaching studio broadcasts live video and clear low-bandwidth audio directly into both the student portal and our public academy website.\n\nWhether you visit from Addis Ababa or abroad, opening the live player automatically connects your browser with zero manual setup.",
+      "body_am": "የማዕከላችን የቀጥታ ስርጭት ስቱዲዮ ጥራት ያለው ምስልና ለዝቅተኛ ኢንተርኔት የተመቻቸ ድምፅ በቀጥታ ወደ ተማሪ ፖርታል እና ወደ ድረገጻችን ያስተላልፋል።\n\nከሀገር ውስጥም ሆነ ከውጭ ሀገር ሲከታተሉ ምንም ተጨማሪ ቅንብር ሳይነኩ በቀጥታ ማዳመጥና ማየት ይችላሉ።",
+      "category": "Live Studio",
+      "cover_image_url": "",
+      "preset_image": "live_studio",
+      "author_name": "Selamawit Girma",
+      "status": "published",
+      "published_at": "2026-11-27T09:55:42.543Z",
+      "created_at": "2026-11-27T09:55:42.543Z",
+      "updated_at": "2026-11-27T09:55:42.543Z"
+    },
+    {
+      "id": "blog-3",
+      "slug": "safinat-al-naja-study-companion",
+      "title_en": "Blending Classical Kitab Study With Interactive Spaced Repetition",
+      "title_am": "ጥንታዊ የኪታብ ትምህርትን ከዘመናዊ የክለሳ ዘዴ (SRS) ጋር ማቀናጀት",
+      "excerpt_en": "Read Safinat al-Naja bilingual sections, listen to Ustaz audio explanations, and track retention streaks.",
+      "excerpt_am": "የሰፊነቱ-ነጃ ትምህርቶችን በአማርኛና በአረብኛ እያነበቡ፣ የኡስታዝ ድምፅ ትንታኔን እያዳመጡ እውቀትዎን በጥያቄዎች ያረጋግጡ።",
+      "body_en": "Students enrolled in our Fiqh foundation track combine live Ustaz explanations with our bilingual Safinat al-Naja study reader and flashcard review system.\n\nGraduates who complete the full assessment receive a verified digital academy certificate.",
+      "body_am": "የፊቅህ መሰረታዊ ትምህርት የሚከታተሉ ተማሪዎች ከቀጥታ ትምህርቱ በተጨማሪ የሰፊነቱ-ነጃ ዲጂታል ኪታብ፣ የድምፅ ማብራሪያ እና የክለሳ ካርዶችን ይጠቀማሉ።\n\nሙሉ ፈተናውን ያጠናቀቁ ተማሪዎች የተረጋገጠ የማዕከሉን የምስክር ወረቀት ያገኛሉ።",
+      "category": "Curriculum",
+      "cover_image_url": "",
+      "preset_image": "library_kitab",
+      "author_name": "Ustaz Fuad Seid",
+      "status": "published",
+      "published_at": "2026-11-28T09:55:42.543Z",
+      "created_at": "2026-11-28T09:55:42.544Z",
+      "updated_at": "2026-11-28T09:55:42.544Z"
+    }
+  ],
+  "centerMedia": [
+    {
+      "id": "med-1",
+      "type": "photo",
+      "title_en": "Morning Tajwid & Mushaf Circle",
+      "title_am": "የጠዋት የተጅዊድ እና የሙስሐፍ ክበብ",
+      "description_en": "Students practicing Makharij recitation in our sunlit study hall.",
+      "description_am": "ተማሪዎች በብርሃን በተሞላው የማዕከሉ ክፍል የተጅዊድ ንባብ ሲለማመዱ።",
+      "url": "",
+      "video_url": "",
+      "preset_image": "hero_classroom",
+      "created_by": "u-media",
+      "created_at": "2026-11-23T09:55:42.544Z"
+    },
+    {
+      "id": "med-2",
+      "type": "photo",
+      "title_en": "Alfewz Live Broadcast Desk",
+      "title_am": "የአል-ፈውዝ ቀጥታ ስርጭት ስቱዲዮ",
+      "description_en": "Studio microphone and lectern prepared for daily Quran and Kitab broadcasts.",
+      "description_am": "ለዕለታዊ የቁርዓን እና የኪታብ ቀጥታ ስርጭት የተዘጋጀው የስቱዲዮ ጠረጴዛ።",
+      "url": "",
+      "video_url": "",
+      "preset_image": "live_studio",
+      "created_by": "u-media",
+      "created_at": "2026-11-24T09:55:42.544Z"
+    },
+    {
+      "id": "med-3",
+      "type": "photo",
+      "title_en": "Classical Fiqh & Tafsir Library",
+      "title_am": "የፊቅህ እና የተፍሲር ኪታብ ቤተ-መጻሕፍት",
+      "description_en": "Reference volumes used by our Ustazes during curriculum preparation.",
+      "description_am": "ኡስታዞቻችን ለትምህርት ዝግጅት የሚጠቀሙባቸው የጥንታዊ ኪታቦች ክምችት።",
+      "url": "",
+      "video_url": "",
+      "preset_image": "library_kitab",
+      "created_by": "u-media",
+      "created_at": "2026-11-26T09:55:42.544Z"
+    },
+    {
+      "id": "med-4",
+      "type": "photo",
+      "title_en": "Focused Hifz & Note-Taking Desk",
+      "title_am": "የሂፍዝ እና የማስታወሻ ጠረጴዛ",
+      "description_en": "Quiet study preparation before evening Ustaz check-in sessions.",
+      "description_am": "ከማታው የኡስታዝ ክፍለ ጊዜ በፊት የሚደረግ የክለሳ ዝግጅት።",
+      "url": "",
+      "video_url": "",
+      "preset_image": "hifz_circle",
+      "created_by": "u-media",
+      "created_at": "2026-11-27T09:55:42.544Z"
+    }
+  ],
+  "centerComments": [
+    {
+      "id": "cmt-1",
+      "author_name": "Haji Kemal Mohammed",
+      "author_role_label": "Parent · Addis Ababa",
+      "rating": 5,
+      "message": "Both of my children stay consistent because their supervisor checks on them weekly and their Ustaz starts right on time every morning.",
+      "status": "approved",
+      "reply_text": "JazakumAllahu khayran. We are grateful to partner with your family.",
+      "created_at": "2026-11-24T09:55:42.544Z"
+    },
+    {
+      "id": "cmt-2",
+      "author_name": "Amina Abdullahi",
+      "author_role_label": "Online Student · Diaspora",
+      "rating": 5,
+      "message": "አል-ፈውዝ ማዕከል የስራ ሰዓቴን አክብሮ በሚመቸኝ የማታ ሰዓት ከኡስታዛዬ ጋር አገናኝቶኛል። የቀጥታ ስርጭቱም በስልኬ ላይ በግልጽ ይሰራል።",
+      "status": "approved",
+      "reply_text": "ባረከላሁ ፊኪ — በትምህርትዎ እንዲሁ በጥንካሬ ይቀጥሉ።",
+      "created_at": "2026-11-26T09:55:42.544Z"
+    },
+    {
+      "id": "cmt-3",
+      "author_name": "Mohammednur Tadesse",
+      "author_role_label": "Tajwid Track Graduate",
+      "rating": 5,
+      "message": "Combining live teacher correction with Safinat al-Naja audio lessons and flashcards helped me retain rulings much faster.",
+      "status": "approved",
+      "reply_text": "",
+      "created_at": "2026-11-28T09:55:42.544Z"
     }
   ]
 }

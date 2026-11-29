@@ -466,6 +466,11 @@ export function StudentsPage() {
                     >
                       {s.full_name}
                     </button>
+                    {s.source === 'website' && (
+                      <span className="text-[11px] font-medium text-primary/80">
+                        · {t('websiteSourceBadge')}
+                      </span>
+                    )}
                     {canIssueLink && s.status !== 'left' && s.status !== 'cancelled' && (
                       <button
                         type="button"

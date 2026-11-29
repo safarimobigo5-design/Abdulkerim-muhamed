@@ -1,0 +1,1183 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Gauge,
+  Maximize2,
+  MicOff,
+  Radio,
+  Users,
+  Volume2,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
+import { LivePenCanvas, type LiveAnnotationStroke } from './LivePenCanvas.tsx';
+import { Card } from './ui.tsx';
+import { useI18n } from '../lib/i18n.tsx';
+
+const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+function decodeBase64Bytes(b64: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(b64);
+  const buf = new ArrayBuffer(bin.length);
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+interface PublicStreamMeta {
+  title_en: string;
+  title_am: string;
+  embed_url?: string;
+  is_live: boolean;
+  updated_at?: string;
+}
+
+interface PublicSignalMsg {
+  id: string;
+  fromId: string;
+  type: 'offer' | 'ice' | 'host-stopped';
+  payload?: unknown;
+}
+
+interface PublicPollResponse {
+  liveStream: PublicStreamMeta;
+  signals: PublicSignalMsg[];
+  hostActive: boolean;
+  sessionId?: string;
+  hostName?: string;
+  mode?: 'camera' | 'screen' | 'audio';
+  hostMicMuted?: boolean;
+  startedAt?: number;
+  relayAvailable?: boolean;
+  relaySessionId?: string;
+  relayMimeType?: string;
+  relayEpoch?: number;
+  universalRelayAvailable?: boolean;
+  viewerCount?: number;
+  annotations?: LiveAnnotationStroke[];
+  annotationRevision?: number;
+}
+
+function resolveEmbedPlayer(
+  embedUrl?: string
+): { src: string | null; kind: 'youtube' | 'streamyard_watch' | 'vimeo' | 'jitsi' | 'generic' | null } {
+  const candidate = embedUrl?.trim();
+  if (!candidate) return { src: null, kind: null };
+  try {
+    const u = new URL(candidate);
+    const host = u.hostname.toLowerCase();
+    if (host.includes('youtube.com') || host === 'youtu.be') {
+      let videoId = '';
+      if (host === 'youtu.be') {
+        videoId = u.pathname.replace(/^\/+/, '').split('/')[0] ?? '';
+      } else if (u.pathname.startsWith('/embed/') || u.pathname.startsWith('/live/')) {
+        videoId = u.pathname.split('/')[2] ?? '';
+      } else {
+        videoId = u.searchParams.get('v') ?? '';
+      }
+      if (videoId) {
+        return {
+          src: `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?rel=0&autoplay=1`,
+          kind: 'youtube',
+        };
+      }
+    }
+    if (host.includes('vimeo.com')) {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+      if (id && /^\d+$/.test(id)) {
+        return { src: `https://player.vimeo.com/video/${id}?autoplay=1`, kind: 'vimeo' };
+      }
+    }
+    if (host.includes('meet.jit.si')) {
+      const clean = candidate.includes('#')
+        ? candidate
+        : `${candidate}#config.prejoinPageEnabled=false&interfaceConfig.SHOW_JITSI_WATERMARK=false`;
+      return { src: clean, kind: 'jitsi' };
+    }
+    if (host.includes('streamyard.com')) {
+      return u.pathname.startsWith('/watch/') ? { src: candidate, kind: 'streamyard_watch' } : { src: null, kind: null };
+    }
+    return { src: candidate, kind: 'generic' };
+  } catch {
+    return { src: null, kind: null };
+  }
+}
+
+export function PublicLivePlayer({
+  compact = false,
+  hideWhenOffline = false,
+  fullViewTo = '/live',
+}: {
+  compact?: boolean;
+  hideWhenOffline?: boolean;
+  fullViewTo?: string;
+}) {
+  const { t, lang } = useI18n();
+
+  const [streamMeta, setStreamMeta] = useState<PublicStreamMeta>({
+    title_en: 'Alfewz Direct Live Broadcast',
+    title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል',
+    embed_url: '',
+    is_live: false,
+  });
+  const [hostActive, setHostActive] = useState(false);
+  const [hostMode, setHostMode] = useState<'camera' | 'screen' | 'audio'>('camera');
+  const [hostMicMutedRemote, setHostMicMutedRemote] = useState(false);
+  const [hostName, setHostName] = useState('');
+  const [viewerCount, setViewerCount] = useState(0);
+  const [annotations, setAnnotations] = useState<LiveAnnotationStroke[]>([]);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteTrackVersion, setRemoteTrackVersion] = useState(0);
+  const [relayPollInfo, setRelayPollInfo] = useState({
+    available: false,
+    sessionId: '',
+    mimeType: '',
+    epoch: 0,
+  });
+  const [relayActive, setRelayActive] = useState(false);
+  const [relayUrl, setRelayUrl] = useState<string | null>(null);
+  const [mseRestartNonce, setMseRestartNonce] = useState(0);
+  const [universalActive, setUniversalActive] = useState(false);
+  const [universalFrameUrl, setUniversalFrameUrl] = useState<string | null>(null);
+  const [needsUnmute, setNeedsUnmute] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [initialLoaded, setInitialLoaded] = useState(false);
+
+  const guestIdRef = useRef(
+    `guest-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  );
+  const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const lastAttachedMediaKeyRef = useRef('');
+  const viewerPcRef = useRef<RTCPeerConnection | null>(null);
+  const viewerRemoteStreamRef = useRef<MediaStream | null>(null);
+  const viewerWebRtcFlowingRef = useRef(false);
+  const viewerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const viewerJoinedRef = useRef(false);
+  const viewerJoinedAtRef = useRef(0);
+  const viewerPcCreatedAtRef = useRef(0);
+  const viewerDisconnectedAtRef = useRef(0);
+  const viewerWaitingSinceRef = useRef(0);
+  const viewerHostSessionRef = useRef('');
+  const mseFailedRef = useRef(false);
+  const viewerRelayUrlRef = useRef<string | null>(null);
+  const universalAudioCtxRef = useRef<AudioContext | null>(null);
+  const universalNextPlayTimeRef = useRef(0);
+  const lastAnnRevRef = useRef(-1);
+
+  const resolvedEmbed = resolveEmbedPlayer(streamMeta.is_live ? streamMeta.embed_url : undefined);
+  const isLive = streamMeta.is_live;
+
+  const isPcIceConnected = (pc: RTCPeerConnection | null): boolean =>
+    Boolean(
+      pc &&
+        (pc.iceConnectionState === 'connected' ||
+          pc.iceConnectionState === 'completed' ||
+          pc.connectionState === 'connected')
+    );
+
+  const isPcFlowingMedia = (pc: RTCPeerConnection | null, ms: MediaStream | null): boolean => {
+    if (!pc || !ms || !viewerWebRtcFlowingRef.current || !isPcIceConnected(pc)) return false;
+    return ms.getTracks().some((tr) => tr.readyState !== 'ended');
+  };
+
+  const stopViewerRelay = useCallback(() => {
+    setRelayActive(false);
+    setRelayUrl(null);
+    if (viewerRelayUrlRef.current) {
+      try {
+        URL.revokeObjectURL(viewerRelayUrlRef.current);
+      } catch {
+        // ignore
+      }
+      viewerRelayUrlRef.current = null;
+    }
+  }, []);
+
+  const stopUniversalRelay = useCallback(() => {
+    setUniversalActive(false);
+    setUniversalFrameUrl(null);
+    universalNextPlayTimeRef.current = 0;
+    if (universalAudioCtxRef.current) {
+      try {
+        void universalAudioCtxRef.current.close().catch(() => {});
+      } catch {
+        // ignore
+      }
+      universalAudioCtxRef.current = null;
+    }
+  }, []);
+
+  const cleanupViewerPeer = useCallback(() => {
+    if (viewerPcRef.current) {
+      try {
+        viewerPcRef.current.close();
+      } catch {
+        // ignore
+      }
+      viewerPcRef.current = null;
+    }
+    viewerRemoteStreamRef.current = null;
+    viewerWebRtcFlowingRef.current = false;
+    viewerPendingIceRef.current = [];
+    viewerJoinedRef.current = false;
+    viewerJoinedAtRef.current = 0;
+    viewerPcCreatedAtRef.current = 0;
+    viewerDisconnectedAtRef.current = 0;
+    lastAttachedMediaKeyRef.current = '';
+    setRemoteStream(null);
+    setRemoteTrackVersion((v) => v + 1);
+    setNeedsUnmute(false);
+  }, []);
+
+  const handleUnmuteViewer = useCallback(() => {
+    const el = remoteVideoRef.current;
+    if (el) {
+      el.muted = false;
+      el.volume = 1;
+      el.play().catch(() => {});
+    }
+    const audioCtx = universalAudioCtxRef.current;
+    if (audioCtx && audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+    setNeedsUnmute(false);
+  }, []);
+
+  // Automatically unlock audio on the user's very first tap, click, or keypress anywhere on screen
+  useEffect(() => {
+    if (!needsUnmute) return;
+    const unlockOnFirstGesture = () => {
+      handleUnmuteViewer();
+    };
+    window.addEventListener('pointerdown', unlockOnFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlockOnFirstGesture, { capture: true, passive: true });
+    window.addEventListener('click', unlockOnFirstGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockOnFirstGesture, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnFirstGesture, { capture: true });
+      window.removeEventListener('touchstart', unlockOnFirstGesture, { capture: true });
+      window.removeEventListener('click', unlockOnFirstGesture, { capture: true });
+      window.removeEventListener('keydown', unlockOnFirstGesture, { capture: true });
+    };
+  }, [handleUnmuteViewer, needsUnmute]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/live/public/ice-config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res: { iceServers?: RTCIceServer[] } | null) => {
+        if (!cancelled && res && Array.isArray(res.iceServers) && res.iceServers.length > 0) {
+          iceServersRef.current = res.iceServers;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const syncRemoteVideoAttachment = useCallback(
+    (el: HTMLVideoElement | null) => {
+      if (!el) return;
+      if (remoteStream) {
+        const mediaKey = `webrtc:${remoteStream.id}`;
+        if (el.srcObject !== remoteStream || lastAttachedMediaKeyRef.current !== mediaKey) {
+          el.removeAttribute('src');
+          el.srcObject = remoteStream;
+          lastAttachedMediaKeyRef.current = mediaKey;
+          el.muted = false;
+          el.volume = 1;
+          try {
+            el.playbackRate = playbackSpeed;
+          } catch {
+            // ignore
+          }
+          el.play()
+            .then(() => setNeedsUnmute(false))
+            .catch(() => {
+              el.muted = true;
+              el.play().catch(() => {});
+              setNeedsUnmute(true);
+            });
+        }
+      } else if (relayUrl) {
+        const mediaKey = `relay:${relayUrl}`;
+        if (lastAttachedMediaKeyRef.current !== mediaKey) {
+          if (el.srcObject) el.srcObject = null;
+          el.src = relayUrl;
+          lastAttachedMediaKeyRef.current = mediaKey;
+          el.muted = false;
+          el.volume = 1;
+          try {
+            el.playbackRate = playbackSpeed;
+          } catch {
+            // ignore
+          }
+          el.play()
+            .then(() => setNeedsUnmute(false))
+            .catch(() => {
+              el.muted = true;
+              el.play().catch(() => {});
+              setNeedsUnmute(true);
+            });
+        }
+      } else {
+        if (el.srcObject) el.srcObject = null;
+        if (el.hasAttribute('src')) el.removeAttribute('src');
+        lastAttachedMediaKeyRef.current = '';
+      }
+    },
+    [playbackSpeed, relayUrl, remoteStream]
+  );
+
+  const attachRemoteVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      remoteVideoRef.current = el;
+      if (el) syncRemoteVideoAttachment(el);
+    },
+    [syncRemoteVideoAttachment]
+  );
+
+  useEffect(() => {
+    syncRemoteVideoAttachment(remoteVideoRef.current);
+  }, [hostActive, remoteTrackVersion, syncRemoteVideoAttachment]);
+
+  useEffect(() => {
+    const el = remoteVideoRef.current;
+    if (el && (remoteStream || relayUrl)) {
+      try {
+        el.playbackRate = playbackSpeed;
+      } catch {
+        // ignore
+      }
+    }
+  }, [playbackSpeed, relayUrl, remoteStream]);
+
+  // Cleanup guest peer on unmount
+  useEffect(() => {
+    return () => {
+      if (viewerJoinedRef.current) {
+        void fetch('/api/live/public/signal', {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fromId: guestIdRef.current,
+            toId: 'host',
+            type: 'viewer-leave',
+          }),
+        }).catch(() => {});
+      }
+      stopViewerRelay();
+      stopUniversalRelay();
+      cleanupViewerPeer();
+    };
+  }, [cleanupViewerPeer, stopUniversalRelay, stopViewerRelay]);
+
+  // Public live broadcast polling & WebRTC negotiation loop
+  useEffect(() => {
+    let cancelled = false;
+    const guestId = guestIdRef.current;
+
+    const promoteWebRtcIfReady = (pc: RTCPeerConnection, ms: MediaStream) => {
+      if (!isPcFlowingMedia(pc, ms)) return;
+      viewerWebRtcFlowingRef.current = true;
+      setRemoteStream(ms);
+      setRemoteTrackVersion((v) => v + 1);
+      stopViewerRelay();
+      stopUniversalRelay();
+    };
+
+    const sendPublicSignal = async (type: 'viewer-join' | 'answer' | 'ice', payload?: unknown) => {
+      await fetch('/api/live/public/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromId: guestId, toId: 'host', type, payload }),
+      });
+    };
+
+    const handleSignal = async (sig: PublicSignalMsg) => {
+      if (sig.type === 'offer' && sig.payload && typeof sig.payload === 'object') {
+        const offerPayload = sig.payload as RTCSessionDescriptionInit;
+        if (!offerPayload.sdp || !offerPayload.type) return;
+
+        if (viewerPcRef.current) {
+          try {
+            viewerPcRef.current.close();
+          } catch {
+            // ignore
+          }
+        }
+        viewerPendingIceRef.current = [];
+        viewerWebRtcFlowingRef.current = false;
+
+        const pc = new RTCPeerConnection({
+          iceServers: iceServersRef.current,
+          iceCandidatePoolSize: 4,
+        });
+        viewerPcRef.current = pc;
+        viewerPcCreatedAtRef.current = Date.now();
+        viewerDisconnectedAtRef.current = 0;
+
+        const remoteMs = new MediaStream();
+        viewerRemoteStreamRef.current = remoteMs;
+
+        pc.ontrack = (ev) => {
+          const incoming = ev.streams?.[0]?.getTracks() ?? [ev.track];
+          for (const tr of incoming) {
+            if (tr.readyState !== 'ended' && !remoteMs.getTracks().some((t) => t.id === tr.id)) {
+              remoteMs.addTrack(tr);
+            }
+          }
+          ev.track.onunmute = () => {
+            if (isPcIceConnected(pc)) viewerWebRtcFlowingRef.current = true;
+            promoteWebRtcIfReady(pc, remoteMs);
+          };
+          ev.track.onended = () => setRemoteTrackVersion((v) => v + 1);
+          promoteWebRtcIfReady(pc, remoteMs);
+        };
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            void sendPublicSignal('ice', ev.candidate.toJSON()).catch(() => {});
+          }
+        };
+
+        const handleState = () => {
+          if (pc.iceConnectionState === 'disconnected') {
+            if (!viewerDisconnectedAtRef.current) viewerDisconnectedAtRef.current = Date.now();
+            return;
+          }
+          if (
+            pc.iceConnectionState === 'connected' ||
+            pc.iceConnectionState === 'completed' ||
+            pc.connectionState === 'connected'
+          ) {
+            viewerDisconnectedAtRef.current = 0;
+            promoteWebRtcIfReady(pc, remoteMs);
+            return;
+          }
+          if (
+            pc.connectionState === 'failed' ||
+            pc.connectionState === 'closed' ||
+            pc.iceConnectionState === 'failed' ||
+            pc.iceConnectionState === 'closed'
+          ) {
+            if (viewerPcRef.current === pc) {
+              try {
+                pc.close();
+              } catch {
+                // ignore
+              }
+              viewerPcRef.current = null;
+              viewerRemoteStreamRef.current = null;
+              viewerWebRtcFlowingRef.current = false;
+              viewerJoinedRef.current = false;
+              viewerJoinedAtRef.current = 0;
+              viewerPcCreatedAtRef.current = 0;
+              viewerDisconnectedAtRef.current = 0;
+              setRemoteStream(null);
+            }
+          }
+        };
+        pc.onconnectionstatechange = handleState;
+        pc.oniceconnectionstatechange = handleState;
+
+        await pc.setRemoteDescription(new RTCSessionDescription(offerPayload));
+        const queued = viewerPendingIceRef.current;
+        viewerPendingIceRef.current = [];
+        for (const cand of queued) {
+          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendPublicSignal('answer', pc.localDescription ?? answer);
+      } else if (sig.type === 'ice' && sig.payload && typeof sig.payload === 'object') {
+        const cand = sig.payload as RTCIceCandidateInit;
+        if (viewerPcRef.current?.remoteDescription) {
+          await viewerPcRef.current.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        } else {
+          viewerPendingIceRef.current.push(cand);
+        }
+      } else if (sig.type === 'host-stopped') {
+        stopViewerRelay();
+        stopUniversalRelay();
+        cleanupViewerPeer();
+        mseFailedRef.current = false;
+        viewerWaitingSinceRef.current = 0;
+        viewerHostSessionRef.current = '';
+        setHostActive(false);
+      }
+    };
+
+    const tick = async () => {
+      try {
+        const resp = await fetch(
+          `/api/live/public/poll?peerId=${encodeURIComponent(guestId)}`
+        );
+        if (!resp.ok) return;
+        const res = (await resp.json()) as PublicPollResponse;
+        if (cancelled) return;
+
+        setInitialLoaded(true);
+        setStreamMeta(res.liveStream);
+
+        const incomingSession = res.sessionId || (res.startedAt ? String(res.startedAt) : '');
+        if (
+          res.hostActive &&
+          incomingSession &&
+          viewerHostSessionRef.current &&
+          viewerHostSessionRef.current !== incomingSession
+        ) {
+          stopViewerRelay();
+          stopUniversalRelay();
+          cleanupViewerPeer();
+          mseFailedRef.current = false;
+          viewerWaitingSinceRef.current = Date.now();
+        }
+        if (res.hostActive && incomingSession) {
+          viewerHostSessionRef.current = incomingSession;
+        }
+
+        setHostActive(Boolean(res.hostActive));
+        if (res.mode) setHostMode(res.mode);
+        setHostMicMutedRemote(Boolean(res.hostMicMuted));
+        setHostName(res.hostName ?? '');
+        setViewerCount(res.viewerCount ?? 0);
+        setRelayPollInfo({
+          available: Boolean(res.relayAvailable),
+          sessionId: res.relaySessionId ?? '',
+          mimeType: res.relayMimeType ?? '',
+          epoch: typeof res.relayEpoch === 'number' ? res.relayEpoch : 0,
+        });
+        if (
+          typeof res.annotationRevision === 'number' &&
+          res.annotationRevision !== lastAnnRevRef.current &&
+          Array.isArray(res.annotations)
+        ) {
+          lastAnnRevRef.current = res.annotationRevision;
+          setAnnotations(res.annotations);
+        }
+
+        if (!res.liveStream?.is_live || !res.hostActive || Boolean(res.liveStream?.embed_url)) {
+          viewerWaitingSinceRef.current = 0;
+          viewerHostSessionRef.current = '';
+          mseFailedRef.current = false;
+          if (viewerJoinedRef.current || viewerPcRef.current) {
+            stopViewerRelay();
+            stopUniversalRelay();
+            cleanupViewerPeer();
+          } else {
+            stopViewerRelay();
+            stopUniversalRelay();
+          }
+          return;
+        }
+
+        if (!viewerWaitingSinceRef.current) {
+          viewerWaitingSinceRef.current = Date.now();
+        }
+
+        for (const sig of res.signals ?? []) {
+          await handleSignal(sig).catch(() => {});
+        }
+
+        const pc = viewerPcRef.current;
+        const remoteMs = viewerRemoteStreamRef.current;
+        if (pc && remoteMs && isPcIceConnected(pc) && !viewerWebRtcFlowingRef.current) {
+          const stats = await pc.getStats().catch(() => null);
+          if (stats) {
+            stats.forEach((rep) => {
+              if (
+                rep.type === 'inbound-rtp' &&
+                ((typeof rep.bytesReceived === 'number' && rep.bytesReceived > 0) ||
+                  (typeof rep.packetsReceived === 'number' && rep.packetsReceived > 0))
+              ) {
+                viewerWebRtcFlowingRef.current = true;
+              }
+            });
+          }
+          if (viewerWebRtcFlowingRef.current) {
+            promoteWebRtcIfReady(pc, remoteMs);
+          }
+        }
+
+        const hasLiveWebRtc = isPcFlowingMedia(pc, remoteMs);
+        const now = Date.now();
+        const pcStalled =
+          Boolean(pc) &&
+          !hasLiveWebRtc &&
+          viewerPcCreatedAtRef.current > 0 &&
+          now - viewerPcCreatedAtRef.current > 7000;
+        const pcDisconnected =
+          Boolean(pc) &&
+          viewerDisconnectedAtRef.current > 0 &&
+          now - viewerDisconnectedAtRef.current > 3500;
+        const joinTimedOut =
+          viewerJoinedRef.current &&
+          !viewerPcRef.current &&
+          now - viewerJoinedAtRef.current > 4000;
+
+        if (pcStalled || pcDisconnected) {
+          cleanupViewerPeer();
+        } else if (joinTimedOut) {
+          viewerJoinedRef.current = false;
+        }
+
+        if (!viewerJoinedRef.current) {
+          viewerJoinedRef.current = true;
+          viewerJoinedAtRef.current = Date.now();
+          await sendPublicSignal('viewer-join').catch(() => {
+            viewerJoinedRef.current = false;
+            viewerJoinedAtRef.current = 0;
+          });
+        }
+
+        if (hasLiveWebRtc) {
+          stopViewerRelay();
+          stopUniversalRelay();
+        } else if (now - viewerWaitingSinceRef.current > 1000) {
+          const canUseMse = Boolean(
+            res.relayAvailable &&
+              res.relaySessionId &&
+              res.relayMimeType &&
+              typeof MediaSource !== 'undefined' &&
+              MediaSource.isTypeSupported(res.relayMimeType) &&
+              !mseFailedRef.current
+          );
+          if (canUseMse) {
+            setRelayActive(true);
+            setUniversalActive(false);
+          } else {
+            stopViewerRelay();
+            setUniversalActive(true);
+          }
+        }
+      } catch {
+        // ignore transient poll failure
+      }
+    };
+
+    void tick();
+    const timer = window.setInterval(() => {
+      void tick();
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [cleanupViewerPeer, stopUniversalRelay, stopViewerRelay]);
+
+  // MSE Relay player
+  useEffect(() => {
+    if (
+      !relayActive ||
+      !hostActive ||
+      !isLive ||
+      resolvedEmbed.src ||
+      !relayPollInfo.available ||
+      !relayPollInfo.sessionId ||
+      !relayPollInfo.mimeType ||
+      typeof MediaSource === 'undefined' ||
+      !MediaSource.isTypeSupported(relayPollInfo.mimeType)
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const sessionId = relayPollInfo.sessionId;
+    const mimeType = relayPollInfo.mimeType;
+    const ms = new MediaSource();
+    const objectUrl = URL.createObjectURL(ms);
+    if (viewerRelayUrlRef.current) {
+      try {
+        URL.revokeObjectURL(viewerRelayUrlRef.current);
+      } catch {
+        // ignore
+      }
+    }
+    viewerRelayUrlRef.current = objectUrl;
+    setRelayUrl(objectUrl);
+
+    let sourceBuffer: SourceBuffer | null = null;
+    const appendQueue: Uint8Array<ArrayBuffer>[] = [];
+    let afterSeq = -1;
+    let activeEpoch = -1;
+    let initLoaded = false;
+    let appendFailures = 0;
+    const mseStartedAt = Date.now();
+
+    const flushQueue = () => {
+      if (cancelled || !sourceBuffer || sourceBuffer.updating || appendQueue.length === 0) return;
+      if (ms.readyState !== 'open') return;
+      const next = appendQueue.shift();
+      if (!next) return;
+      try {
+        sourceBuffer.appendBuffer(next);
+        appendFailures = 0;
+      } catch {
+        appendFailures += 1;
+        if (appendFailures >= 4) {
+          mseFailedRef.current = true;
+          stopViewerRelay();
+          setUniversalActive(true);
+        }
+      }
+    };
+
+    const advanceToLiveEdge = () => {
+      const el = remoteVideoRef.current;
+      if (!el || !el.buffered || el.buffered.length === 0) return;
+      const lastIdx = el.buffered.length - 1;
+      const start = el.buffered.start(lastIdx);
+      const end = el.buffered.end(lastIdx);
+      if (el.currentTime < start - 0.1 || end - el.currentTime > 6) {
+        try {
+          el.currentTime = Math.max(start, end - 1.2);
+        } catch {
+          // ignore
+        }
+      }
+      if (el.paused) {
+        el.play()
+          .then(() => setNeedsUnmute(el.muted))
+          .catch(() => {
+            el.muted = true;
+            el.play().catch(() => {});
+            setNeedsUnmute(true);
+          });
+      }
+    };
+
+    ms.addEventListener('sourceopen', () => {
+      if (cancelled) return;
+      try {
+        sourceBuffer = ms.addSourceBuffer(mimeType);
+        sourceBuffer.addEventListener('updateend', () => {
+          advanceToLiveEdge();
+          flushQueue();
+        });
+        flushQueue();
+      } catch {
+        mseFailedRef.current = true;
+        stopViewerRelay();
+        setUniversalActive(true);
+      }
+    });
+
+    const pullLoop = async () => {
+      if (cancelled) return;
+      try {
+        const epochParam = activeEpoch >= 0 ? `&epoch=${activeEpoch}` : '';
+        const resp = await fetch(
+          `/api/live/public/relay/pull?peerId=${encodeURIComponent(guestIdRef.current)}&sessionId=${encodeURIComponent(sessionId)}&afterSeq=${afterSeq}${epochParam}`
+        );
+        if (!resp.ok) return;
+        const res = (await resp.json()) as {
+          active: boolean;
+          sessionId: string;
+          epoch?: number;
+          latestSeq: number;
+          initB64?: string;
+          chunks: Array<{ seq: number; b64: string }>;
+        };
+        if (cancelled || !res.active || res.sessionId !== sessionId) return;
+
+        if (typeof res.epoch === 'number') {
+          if (activeEpoch >= 0 && res.epoch !== activeEpoch) {
+            setMseRestartNonce((n) => n + 1);
+            return;
+          }
+          activeEpoch = res.epoch;
+        }
+        if (!initLoaded && res.initB64) {
+          appendQueue.push(decodeBase64Bytes(res.initB64));
+          initLoaded = true;
+        }
+        for (const ch of res.chunks) {
+          if (ch.seq > afterSeq) {
+            appendQueue.push(decodeBase64Bytes(ch.b64));
+            afterSeq = ch.seq;
+          }
+        }
+        if (afterSeq < 0 && typeof res.latestSeq === 'number' && res.latestSeq >= 0) {
+          afterSeq = res.latestSeq;
+        }
+        flushQueue();
+
+        const el = remoteVideoRef.current;
+        if (
+          Date.now() - mseStartedAt > 3000 &&
+          (!el || !el.buffered || el.buffered.length === 0)
+        ) {
+          mseFailedRef.current = true;
+          stopViewerRelay();
+          setUniversalActive(true);
+        }
+      } catch {
+        // ignore transient relay pull error
+      }
+    };
+
+    void pullLoop();
+    const timer = window.setInterval(() => {
+      void pullLoop();
+    }, 850);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      if (viewerRelayUrlRef.current === objectUrl) {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // ignore
+        }
+        viewerRelayUrlRef.current = null;
+      }
+      setRelayUrl((prev) => (prev === objectUrl ? null : prev));
+      try {
+        if (ms.readyState === 'open') ms.endOfStream();
+      } catch {
+        // ignore
+      }
+    };
+  }, [
+    hostActive,
+    isLive,
+    mseRestartNonce,
+    relayActive,
+    relayPollInfo.available,
+    relayPollInfo.mimeType,
+    relayPollInfo.sessionId,
+    resolvedEmbed.src,
+    stopViewerRelay,
+  ]);
+
+  // Universal AV Fallback Player
+  useEffect(() => {
+    if (!universalActive || !hostActive || !isLive || resolvedEmbed.src) return;
+
+    let cancelled = false;
+    let inFlight = false;
+    let activeSession = '';
+    let afterFrameSeq = 0;
+    let afterAudioSeq = -1;
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx && !universalAudioCtxRef.current) {
+      try {
+        universalAudioCtxRef.current = new AudioCtx();
+      } catch {
+        universalAudioCtxRef.current = null;
+      }
+    }
+    const audioCtx = universalAudioCtxRef.current;
+    if (audioCtx) {
+      universalNextPlayTimeRef.current = audioCtx.currentTime + 0.06;
+      if (audioCtx.state === 'suspended') {
+        void audioCtx
+          .resume()
+          .then(() => {
+            if (!cancelled && audioCtx.state === 'running') setNeedsUnmute(false);
+          })
+          .catch(() => {
+            if (!cancelled) setNeedsUnmute(true);
+          });
+        window.setTimeout(() => {
+          if (!cancelled && audioCtx.state === 'suspended') setNeedsUnmute(true);
+        }, 200);
+      }
+    }
+
+    const schedulePcmChunk = (b64: string, sampleRate: number) => {
+      const ctx = universalAudioCtxRef.current;
+      if (!ctx || cancelled) return;
+      try {
+        const bytes = decodeBase64Bytes(b64);
+        if (bytes.byteLength < 2) return;
+        const sampleCount = Math.floor(bytes.byteLength / 2);
+        const int16 = new Int16Array(bytes.buffer, 0, sampleCount);
+        const safeRate =
+          Number.isFinite(sampleRate) && sampleRate >= 8000 && sampleRate <= 48000
+            ? sampleRate
+            : 16000;
+        const audioBuf = ctx.createBuffer(1, sampleCount, safeRate);
+        const chan = audioBuf.getChannelData(0);
+        for (let i = 0; i < sampleCount; i++) {
+          chan[i] = int16[i] / 0x8000;
+        }
+        if (ctx.state === 'suspended') {
+          setNeedsUnmute(true);
+        }
+        const nowTime = ctx.currentTime;
+        if (
+          universalNextPlayTimeRef.current < nowTime + 0.02 ||
+          universalNextPlayTimeRef.current - nowTime > 1.4
+        ) {
+          universalNextPlayTimeRef.current = nowTime + 0.06;
+        }
+        const srcNode = ctx.createBufferSource();
+        srcNode.buffer = audioBuf;
+        srcNode.connect(ctx.destination);
+        srcNode.start(universalNextPlayTimeRef.current);
+        universalNextPlayTimeRef.current += audioBuf.duration;
+      } catch {
+        // ignore
+      }
+    };
+
+    const pullAvLoop = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const resp = await fetch(
+          `/api/live/public/relay/av?peerId=${encodeURIComponent(guestIdRef.current)}&sessionId=${encodeURIComponent(activeSession)}&afterFrameSeq=${afterFrameSeq}&afterAudioSeq=${afterAudioSeq}`
+        );
+        if (!resp.ok) return;
+        const res = (await resp.json()) as {
+          active: boolean;
+          sessionId: string;
+          frameSeq: number;
+          frameMime?: string;
+          frameB64?: string;
+          latestAudioSeq: number;
+          audioChunks: Array<{ seq: number; sampleRate: number; b64: string }>;
+        };
+        if (cancelled || !res.active) return;
+
+        if (res.sessionId && res.sessionId !== activeSession) {
+          activeSession = res.sessionId;
+          afterFrameSeq = 0;
+          afterAudioSeq = -1;
+        }
+        if (typeof res.frameSeq === 'number' && res.frameSeq > afterFrameSeq) {
+          afterFrameSeq = res.frameSeq;
+        }
+        if (res.frameB64 && /^[A-Za-z0-9+/=]+$/.test(res.frameB64)) {
+          const safeMime =
+            res.frameMime === 'image/webp' || res.frameMime === 'image/png'
+              ? res.frameMime
+              : 'image/jpeg';
+          setUniversalFrameUrl(`data:${safeMime};base64,${res.frameB64}`);
+        }
+        for (const ch of res.audioChunks ?? []) {
+          if (ch.seq > afterAudioSeq) {
+            afterAudioSeq = ch.seq;
+            schedulePcmChunk(ch.b64, ch.sampleRate);
+          }
+        }
+        if (afterAudioSeq < 0 && typeof res.latestAudioSeq === 'number' && res.latestAudioSeq > 0) {
+          afterAudioSeq = res.latestAudioSeq;
+        }
+      } catch {
+        // ignore
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pullAvLoop();
+    const timer = window.setInterval(() => {
+      void pullAvLoop();
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      setUniversalFrameUrl(null);
+      universalNextPlayTimeRef.current = 0;
+      if (universalAudioCtxRef.current) {
+        try {
+          void universalAudioCtxRef.current.close().catch(() => {});
+        } catch {
+          // ignore
+        }
+        universalAudioCtxRef.current = null;
+      }
+    };
+  }, [hostActive, isLive, resolvedEmbed.src, universalActive]);
+
+  const isStreamShowing = Boolean(resolvedEmbed.src || (isLive && hostActive));
+  if (hideWhenOffline && (!initialLoaded || !isStreamShowing)) {
+    return null;
+  }
+
+  const title = lang === 'en' ? streamMeta.title_en : streamMeta.title_am;
+
+  return (
+    <Card className={compact ? 'overflow-hidden border-rose-500/40 p-0 shadow-lift' : 'overflow-hidden p-0'}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-rose-500/5 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 font-bold tracking-wide text-white ${
+              isLive ? 'bg-rose-600' : 'bg-muted-foreground'
+            }`}
+          >
+            <Radio className={`size-3 ${isLive ? 'animate-pulse' : ''}`} />
+            {isLive ? t('liveNowBadge') : t('streamOfflineAdminOnly')}
+          </span>
+          <h2 className="font-display text-sm font-semibold text-foreground md:text-base">{title}</h2>
+          {hostActive && (
+            <span className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-2 py-0.5 font-semibold text-rose-600">
+              <Users className="size-3.5" />
+              {viewerCount} {t('viewersWatching')}
+            </span>
+          )}
+        </div>
+        {compact && (
+          <Link
+            to={fullViewTo}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+          >
+            <Maximize2 className="size-3.5" />
+            {t('openFullLivePage')}
+          </Link>
+        )}
+      </div>
+
+      {resolvedEmbed.src ? (
+        <div className="aspect-video w-full bg-black">
+          <iframe
+            key={resolvedEmbed.src}
+            src={resolvedEmbed.src}
+            title={title}
+            allow="camera; microphone; fullscreen; display-capture; autoplay; picture-in-picture"
+            allowFullScreen
+            className="h-full w-full border-0"
+          />
+        </div>
+      ) : (remoteStream || relayUrl || universalActive) && hostActive ? (
+        <div>
+          <div
+            onClick={() => {
+              if (needsUnmute) handleUnmuteViewer();
+            }}
+            className="relative aspect-video w-full bg-black"
+          >
+            {(remoteStream || relayUrl) && (
+              <video
+                ref={attachRemoteVideoRef}
+                autoPlay
+                playsInline
+                controls
+                className="h-full w-full object-contain"
+              />
+            )}
+            {!remoteStream && !relayUrl && universalActive && hostMode !== 'audio' && universalFrameUrl && (
+              <img
+                src={universalFrameUrl}
+                alt={title}
+                className="h-full w-full object-contain"
+              />
+            )}
+            {((remoteStream && remoteStream.getVideoTracks().every((tr) => tr.readyState === 'ended')) ||
+              (!remoteStream && Boolean(relayUrl) && hostMode === 'audio') ||
+              (!remoteStream && !relayUrl && universalActive && (hostMode === 'audio' || !universalFrameUrl))) && (
+              <div className="bg-hero pointer-events-none absolute inset-x-0 top-0 bottom-12 flex flex-col items-center justify-center px-6 text-center text-primary-foreground">
+                <img
+                  src={logoImg}
+                  alt={t('appName')}
+                  referrerPolicy="no-referrer"
+                  className="mb-4 size-20 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+                />
+                <span className="inline-flex items-center gap-2 rounded-lg bg-emerald-600/95 px-3 py-1 text-xs font-bold text-white">
+                  <Volume2 className="size-3.5 animate-pulse" />
+                  {hostMode === 'audio' ? t('audioLiveFallback') : t('viewerAudioReady')}
+                </span>
+                <h3 className="mt-3 font-display text-xl font-semibold">{title}</h3>
+              </div>
+            )}
+            <LivePenCanvas
+              strokes={annotations}
+              interactive={false}
+              color="#ef4444"
+              strokeWidth={0.005}
+              className="pointer-events-none absolute inset-x-0 top-0 bottom-12 h-[calc(100%-3rem)] w-full"
+            />
+            <div className="pointer-events-none absolute left-4 top-4 flex flex-wrap items-center gap-2">
+              {hostName && (
+                <span className="inline-flex items-center gap-2 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
+                  <Radio className="size-3.5 animate-pulse text-rose-500" />
+                  {hostName}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/85 px-2.5 py-1 text-[11px] font-semibold text-white">
+                {remoteStream ? t('viewerDirectP2pBadge') : t('viewerRelayBadge')}
+              </span>
+              {hostMicMutedRemote && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600/90 px-2.5 py-1 text-xs font-semibold text-white">
+                  <MicOff className="size-3.5" />
+                  {t('hostMicMutedNotice')}
+                </span>
+              )}
+            </div>
+            {needsUnmute && (
+              <button
+                type="button"
+                onClick={handleUnmuteViewer}
+                className="absolute bottom-14 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-rose-600/95 px-4 py-2.5 text-xs font-semibold text-white shadow-lift transition-colors hover:bg-rose-700 md:text-sm"
+              >
+                <Volume2 className="size-4" />
+                {t('viewerPlayAudioButton')}
+              </button>
+            )}
+          </div>
+          {(remoteStream || relayUrl) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/30 px-4 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Gauge className="size-3.5 text-primary" />
+                <span className="font-semibold text-foreground">{t('playbackSpeed')}:</span>
+                {PLAYBACK_SPEEDS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => setPlaybackSpeed(spd)}
+                    className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                      playbackSpeed === spd
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-card text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="bg-hero flex flex-col items-center justify-center px-6 py-14 text-center text-primary-foreground">
+          <img
+            src={logoImg}
+            alt={t('appName')}
+            referrerPolicy="no-referrer"
+            className="mb-4 size-16 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+          />
+          <span className="inline-flex items-center gap-2 rounded-lg bg-rose-600/95 px-3 py-1 text-xs font-bold tracking-wider text-white">
+            <Radio className="size-3.5 animate-pulse" />
+            {hostActive ? t('liveNowBadge') : t('waitingForHostCamera')}
+          </span>
+          <h3 className="mt-3 font-display text-xl font-semibold md:text-2xl">{title}</h3>
+          <p className="mt-1.5 max-w-md text-xs opacity-90 md:text-sm">
+            {hostActive ? t('viewerConnectingStream') : t('publicLiveOfflineNote')}
+          </p>
+        </div>
+      )}
+    </Card>
+  );
+}

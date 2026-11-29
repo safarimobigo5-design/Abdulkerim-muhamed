@@ -25,6 +25,7 @@ import {
 import {
   OperationType,
   auth,
+  consumeGoogleRedirectResult,
   db,
   handleFirestoreError,
   signInWithGoogle,
@@ -277,7 +278,7 @@ interface FirebaseCtx {
   lastSyncError: string | null;
   pendingSyncCount: number;
   retryCloudSync: () => Promise<void>;
-  connectGoogle: () => Promise<User>;
+  connectGoogle: (redirectRole?: Role) => Promise<User>;
   disconnectGoogle: () => Promise<void>;
   ensureUserDocs: (user: User, role?: Role, portalUserId?: string) => Promise<void>;
   syncStudyProgressToCloud: (progress: StudentSrsProgress) => Promise<void>;
@@ -430,6 +431,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   }, [flushPendingWrites, updateConnectionState]);
 
   useEffect(() => {
+    void consumeGoogleRedirectResult().then((redirectUser) => {
+      if (redirectUser) {
+        setFirebaseUser(redirectUser);
+      }
+    });
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
@@ -535,12 +541,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const connectGoogle = useCallback(async () => {
-    const user = await signInWithGoogle();
-    await ensureUserDocs(user);
+  const connectGoogle = useCallback(async (redirectRole?: Role) => {
+    const user = await signInWithGoogle(redirectRole);
     setLastSyncedAt(new Date().toISOString());
     return user;
-  }, [ensureUserDocs]);
+  }, []);
 
   const disconnectGoogle = useCallback(async () => {
     pendingWritesRef.current.clear();

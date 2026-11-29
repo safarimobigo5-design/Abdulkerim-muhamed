@@ -32,6 +32,7 @@ export const ROLE_TABS: Record<Role, NavTab[]> = {
   owner: [
     'dashboard',
     'liveStream',
+    'websiteCms',
     'submissions',
     'attendance',
     'payroll',
@@ -46,6 +47,7 @@ export const ROLE_TABS: Record<Role, NavTab[]> = {
   admin: [
     'dashboard',
     'liveStream',
+    'websiteCms',
     'users',
     'submissions',
     'attendance',
@@ -78,8 +80,8 @@ export const ROLE_TABS: Record<Role, NavTab[]> = {
     'payroll',
     'notifications',
   ],
-  operator: ['dashboard', 'liveStream', 'submissions', 'attendance', 'activity', 'students', 'payroll', 'notifications'],
-  media_officer: ['dashboard', 'liveStream', 'submissions', 'attendance', 'activity', 'students', 'payroll', 'notifications'],
+  operator: ['dashboard', 'liveStream', 'websiteCms', 'submissions', 'attendance', 'activity', 'students', 'payroll', 'notifications'],
+  media_officer: ['dashboard', 'liveStream', 'websiteCms', 'submissions', 'attendance', 'activity', 'students', 'payroll', 'notifications'],
   qa: ['dashboard', 'liveStream', 'submissions', 'attendance', 'students', 'courses', 'exams', 'studyAdmin', 'payroll', 'notifications'],
   ustaz: ['dashboard', 'liveStream', 'submissions', 'attendance', 'students', 'meetings', 'exams', 'studyLibrary', 'studyAdmin', 'notifications'],
   student: [
@@ -143,6 +145,7 @@ export const perms = {
   recordOwnAttendance: allow('admin', 'finance', 'supervisor', 'operator', 'media_officer', 'qa', 'ustaz'),
   issueStudentLoginLink: allow('owner', 'admin', 'finance', 'supervisor'),
   issueUserLoginLink: allow('owner', 'admin'),
+  manageWebsiteContent: allow('owner', 'admin', 'media_officer', 'operator'),
 };
 
 export function submissionTarget(role: Role): Role | null {

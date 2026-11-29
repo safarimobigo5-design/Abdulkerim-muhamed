@@ -5,7 +5,11 @@ import type {
   ActivityLog,
   AiFollowupReview,
   AiStudentCheck,
+  BlogPost,
   CaseNote,
+  CenterComment,
+  CenterMediaItem,
+  CenterProfile,
   Course,
   E2eeEncryptedBackup,
   E2eePublicKeyRecord,
@@ -75,6 +79,10 @@ export interface DatabaseState {
   e2eeKeys: Record<string, E2eePublicKeyRecord>;
   e2eeBackups: Record<string, E2eeEncryptedBackup>;
   studentLoginLinks: StudentLoginLinkRecord[];
+  centerProfile: CenterProfile;
+  blogPosts: BlogPost[];
+  centerMedia: CenterMediaItem[];
+  centerComments: CenterComment[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1192,6 +1200,181 @@ function createSeedState(): DatabaseState {
     e2eeKeys: {},
     e2eeBackups: {},
     studentLoginLinks: [],
+    centerProfile: {
+      name_en: 'Alfewz Academy',
+      name_am: 'አል-ፈውዝ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል',
+      tagline_en: 'Structured Quran Memorization, Tajwid & Classical Sciences',
+      tagline_am: 'ስርዓት ያለው የቁርዓን ሂፍዝ፣ ተጅዊድ እና የኪታብ ትምህርት',
+      about_en:
+        'Alfewz Academy serves dedicated learners across Ethiopia and the diaspora with daily live Ustaz instruction, structured Tajwid & Fiqh cohorts, weekly supervisor follow-up, and direct platform study tools.',
+      about_am:
+        'አል-ፈውዝ ማዕከል በኢትዮጵያና በውጭ አገር ለሚገኙ ተማሪዎች በቀጥታ የኡስታዝ ክትትል፣ በተደራጀ የተጅዊድ እና የፊቅህ ስርዓተ-ትምህርት እንዲሁም በሳምንታዊ የተቆጣጣሪ ድጋፍ ጥራት ያለው የዲን ትምህርት ይሰጣል።',
+      phone: '+251 911 200 101',
+      email: 'info@alfewzacademy.et',
+      address_en: 'Addis Ababa, Ethiopia · Online Worldwide',
+      address_am: 'አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ',
+      website_url: '',
+      telegram_url: 'https://t.me/alfewzacademy',
+      youtube_url: '',
+      updated_at: daysAgo(0),
+    },
+    blogPosts: [
+      {
+        id: 'blog-1',
+        slug: 'structured-tajwid-journey',
+        title_en: 'How Daily 25-Minute Ustaz Sessions Build Lasting Quran Fluency',
+        title_am: 'በየቀኑ የ25 ደቂቃ የኡስታዝ ክትትል ዘላቂ የቁርዓን ንባብ ጥራትን እንዴት ይገነባል?',
+        excerpt_en:
+          'Consistency beats marathon cramming. Inside our morning and evening cohort structure pairing live Ustaz slots with weekly supervisor check-ins.',
+        excerpt_am:
+          'ቀጣይነት ከአንድ ቀን ረዥም ንባብ ይበልጣል። የጠዋት እና የማታ ክፍለ-ጊዜያችን ከኡስታዝ እና ከተቆጣጣሪ ድጋፍ ጋር እንዴት እንደሚሰራ ይመልከቱ።',
+        body_en:
+          'Learning Makharij and Sifat accurately requires immediate oral feedback from a qualified teacher. At Alfewz Academy, every approved student receives a dedicated time window matched to their schedule.\n\nEach session focuses on concise revision of yesterday’s portion, targeted correction on the new lesson, and clear homework logged by your supervisor so parents and adult learners never lose momentum.',
+        body_am:
+          'መኻሪጅ እና ሲፋትን በትክክል ለመማር ብቁ ከሆነ ኡስታዝ ቀጥተኛ እርማት ማግኘት ወሳኝ ነው። በአል-ፈውዝ ማዕከል እያንዳንዱ የጸደቀ ተማሪ ከሚመቸው ሰዓት ጋር የተገናኘ የኡስታዝ ክፍለ ጊዜ ይመደብለታል።\n\nበእያንዳንዱ ክፍለ ጊዜ የትላንቱን ክለሳ፣ የአዲሱን ትምህርት ትክክለኛ ንባብ እና የነገውን የቤት ስራ በተደራጀ መልኩ ይከታተላሉ።',
+        category: 'Academics',
+        cover_image_url: '',
+        preset_image: 'hero_classroom',
+        author_name: 'Sheikh Abdulkerim Mohammed',
+        status: 'published',
+        published_at: daysAgo(4),
+        created_at: daysAgo(4),
+        updated_at: daysAgo(4),
+      },
+      {
+        id: 'blog-2',
+        slug: 'direct-live-classes-on-web',
+        title_en: 'Joining Alfewz Live Gatherings Straight From Our Website',
+        title_am: 'የአል-ፈውዝ ቀጥታ ትምህርቶችን ያለምንም ተጨማሪ አፕ ከድረገጻችን በቀጥታ መከታተል',
+        excerpt_en:
+          'Students, parents, and community members can now watch weekly Tafsir and Fiqh broadcasts directly in the browser.',
+        excerpt_am:
+          'ተማሪዎች፣ ወላጆች እና ማህበረሰቡ ሳምንታዊ የተፍሲር እና የፊቅህ ቀጥታ ስርጭቶችን ያለምንም መግቢያ ችግር በቀጥታ መከታተል ይችላሉ።',
+        body_en:
+          'Our teaching studio broadcasts live video and clear low-bandwidth audio directly into both the student portal and our public academy website.\n\nWhether you visit from Addis Ababa or abroad, opening the live player automatically connects your browser with zero manual setup.',
+        body_am:
+          'የማዕከላችን የቀጥታ ስርጭት ስቱዲዮ ጥራት ያለው ምስልና ለዝቅተኛ ኢንተርኔት የተመቻቸ ድምፅ በቀጥታ ወደ ተማሪ ፖርታል እና ወደ ድረገጻችን ያስተላልፋል።\n\nከሀገር ውስጥም ሆነ ከውጭ ሀገር ሲከታተሉ ምንም ተጨማሪ ቅንብር ሳይነኩ በቀጥታ ማዳመጥና ማየት ይችላሉ።',
+        category: 'Live Studio',
+        cover_image_url: '',
+        preset_image: 'live_studio',
+        author_name: 'Selamawit Girma',
+        status: 'published',
+        published_at: daysAgo(2),
+        created_at: daysAgo(2),
+        updated_at: daysAgo(2),
+      },
+      {
+        id: 'blog-3',
+        slug: 'safinat-al-naja-study-companion',
+        title_en: 'Blending Classical Kitab Study With Interactive Spaced Repetition',
+        title_am: 'ጥንታዊ የኪታብ ትምህርትን ከዘመናዊ የክለሳ ዘዴ (SRS) ጋር ማቀናጀት',
+        excerpt_en:
+          'Read Safinat al-Naja bilingual sections, listen to Ustaz audio explanations, and track retention streaks.',
+        excerpt_am:
+          'የሰፊነቱ-ነጃ ትምህርቶችን በአማርኛና በአረብኛ እያነበቡ፣ የኡስታዝ ድምፅ ትንታኔን እያዳመጡ እውቀትዎን በጥያቄዎች ያረጋግጡ።',
+        body_en:
+          'Students enrolled in our Fiqh foundation track combine live Ustaz explanations with our bilingual Safinat al-Naja study reader and flashcard review system.\n\nGraduates who complete the full assessment receive a verified digital academy certificate.',
+        body_am:
+          'የፊቅህ መሰረታዊ ትምህርት የሚከታተሉ ተማሪዎች ከቀጥታ ትምህርቱ በተጨማሪ የሰፊነቱ-ነጃ ዲጂታል ኪታብ፣ የድምፅ ማብራሪያ እና የክለሳ ካርዶችን ይጠቀማሉ።\n\nሙሉ ፈተናውን ያጠናቀቁ ተማሪዎች የተረጋገጠ የማዕከሉን የምስክር ወረቀት ያገኛሉ።',
+        category: 'Curriculum',
+        cover_image_url: '',
+        preset_image: 'library_kitab',
+        author_name: 'Ustaz Fuad Seid',
+        status: 'published',
+        published_at: daysAgo(1),
+        created_at: daysAgo(1),
+        updated_at: daysAgo(1),
+      },
+    ],
+    centerMedia: [
+      {
+        id: 'med-1',
+        type: 'photo',
+        title_en: 'Morning Tajwid & Mushaf Circle',
+        title_am: 'የጠዋት የተጅዊድ እና የሙስሐፍ ክበብ',
+        description_en: 'Students practicing Makharij recitation in our sunlit study hall.',
+        description_am: 'ተማሪዎች በብርሃን በተሞላው የማዕከሉ ክፍል የተጅዊድ ንባብ ሲለማመዱ።',
+        url: '',
+        video_url: '',
+        preset_image: 'hero_classroom',
+        created_by: 'u-media',
+        created_at: daysAgo(6),
+      },
+      {
+        id: 'med-2',
+        type: 'photo',
+        title_en: 'Alfewz Live Broadcast Desk',
+        title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ስቱዲዮ',
+        description_en: 'Studio microphone and lectern prepared for daily Quran and Kitab broadcasts.',
+        description_am: 'ለዕለታዊ የቁርዓን እና የኪታብ ቀጥታ ስርጭት የተዘጋጀው የስቱዲዮ ጠረጴዛ።',
+        url: '',
+        video_url: '',
+        preset_image: 'live_studio',
+        created_by: 'u-media',
+        created_at: daysAgo(5),
+      },
+      {
+        id: 'med-3',
+        type: 'photo',
+        title_en: 'Classical Fiqh & Tafsir Library',
+        title_am: 'የፊቅህ እና የተፍሲር ኪታብ ቤተ-መጻሕፍት',
+        description_en: 'Reference volumes used by our Ustazes during curriculum preparation.',
+        description_am: 'ኡስታዞቻችን ለትምህርት ዝግጅት የሚጠቀሙባቸው የጥንታዊ ኪታቦች ክምችት።',
+        url: '',
+        video_url: '',
+        preset_image: 'library_kitab',
+        created_by: 'u-media',
+        created_at: daysAgo(3),
+      },
+      {
+        id: 'med-4',
+        type: 'photo',
+        title_en: 'Focused Hifz & Note-Taking Desk',
+        title_am: 'የሂፍዝ እና የማስታወሻ ጠረጴዛ',
+        description_en: 'Quiet study preparation before evening Ustaz check-in sessions.',
+        description_am: 'ከማታው የኡስታዝ ክፍለ ጊዜ በፊት የሚደረግ የክለሳ ዝግጅት።',
+        url: '',
+        video_url: '',
+        preset_image: 'hifz_circle',
+        created_by: 'u-media',
+        created_at: daysAgo(2),
+      },
+    ],
+    centerComments: [
+      {
+        id: 'cmt-1',
+        author_name: 'Haji Kemal Mohammed',
+        author_role_label: 'Parent · Addis Ababa',
+        rating: 5,
+        message:
+          'Both of my children stay consistent because their supervisor checks on them weekly and their Ustaz starts right on time every morning.',
+        status: 'approved',
+        reply_text: 'JazakumAllahu khayran. We are grateful to partner with your family.',
+        created_at: daysAgo(5),
+      },
+      {
+        id: 'cmt-2',
+        author_name: 'Amina Abdullahi',
+        author_role_label: 'Online Student · Diaspora',
+        rating: 5,
+        message:
+          'አል-ፈውዝ ማዕከል የስራ ሰዓቴን አክብሮ በሚመቸኝ የማታ ሰዓት ከኡስታዛዬ ጋር አገናኝቶኛል። የቀጥታ ስርጭቱም በስልኬ ላይ በግልጽ ይሰራል።',
+        status: 'approved',
+        reply_text: 'ባረከላሁ ፊኪ — በትምህርትዎ እንዲሁ በጥንካሬ ይቀጥሉ።',
+        created_at: daysAgo(3),
+      },
+      {
+        id: 'cmt-3',
+        author_name: 'Mohammednur Tadesse',
+        author_role_label: 'Tajwid Track Graduate',
+        rating: 5,
+        message:
+          'Combining live teacher correction with Safinat al-Naja audio lessons and flashcards helped me retain rulings much faster.',
+        status: 'approved',
+        reply_text: '',
+        created_at: daysAgo(1),
+      },
+    ],
   };
 }
 
@@ -1213,6 +1396,10 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.e2eeKeys) db.e2eeKeys = {};
   if (!db.e2eeBackups) db.e2eeBackups = {};
   if (!db.studentLoginLinks) db.studentLoginLinks = [];
+  if (!db.centerProfile) db.centerProfile = seed.centerProfile;
+  if (!db.blogPosts) db.blogPosts = seed.blogPosts;
+  if (!db.centerMedia) db.centerMedia = seed.centerMedia;
+  if (!db.centerComments) db.centerComments = seed.centerComments;
   if (!db.liveStream) {
     db.liveStream = seed.liveStream;
   } else if (db.liveStream.embed_url && db.liveStream.embed_url.includes('vdo.ninja')) {

@@ -11,6 +11,7 @@ import {
   Database,
   ExternalLink,
   FileText,
+  Globe,
   Headphones,
   HeartHandshake,
   HelpCircle,
@@ -72,6 +73,7 @@ const NAV_CONFIG: Record<NavTab, { segment: string; icon: LucideIcon; label: str
   notifications: { segment: 'notifications', icon: Bell, label: 'notifications' },
   meetings: { segment: 'meetings', icon: Video, label: 'meetings' },
   liveStream: { segment: 'live', icon: Radio, label: 'liveStream' },
+  websiteCms: { segment: 'website', icon: Globe, label: 'websiteCms' },
   studyHome: { segment: 'study', icon: BookOpen, label: 'studyHome' },
   studyLibrary: { segment: 'study/library', icon: Library, label: 'studyLibrary' },
   studyBook: { segment: 'study/book', icon: FileText, label: 'studyBook' },
@@ -334,6 +336,9 @@ function ShellInner({ role }: { role: Role }) {
         <div className="mx-auto max-w-6xl">
           {data.liveStream?.is_live &&
             !location.pathname.endsWith('/live') &&
+            (role === 'admin' ||
+              role === 'owner' ||
+              (location.pathname !== `/app/${role}` && location.pathname !== `/app/${role}/`)) &&
             (Boolean(data.liveHostActive) ||
               Boolean(data.liveStream.embed_url) ||
               role === 'admin' ||

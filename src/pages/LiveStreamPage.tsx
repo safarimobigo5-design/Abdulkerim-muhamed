@@ -2235,7 +2235,7 @@ export function LiveStreamPage() {
     viewerStagePaused,
   ]);
 
-  function handleUnmuteViewer() {
+  const handleUnmuteViewer = useCallback(() => {
     const el = remoteVideoRef.current;
     if (el) {
       el.muted = false;
@@ -2247,7 +2247,24 @@ export function LiveStreamPage() {
       void audioCtx.resume().catch(() => {});
     }
     setNeedsUnmute(false);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!needsUnmute) return;
+    const unlockOnFirstGesture = () => {
+      handleUnmuteViewer();
+    };
+    window.addEventListener('pointerdown', unlockOnFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlockOnFirstGesture, { capture: true, passive: true });
+    window.addEventListener('click', unlockOnFirstGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockOnFirstGesture, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnFirstGesture, { capture: true });
+      window.removeEventListener('touchstart', unlockOnFirstGesture, { capture: true });
+      window.removeEventListener('click', unlockOnFirstGesture, { capture: true });
+      window.removeEventListener('keydown', unlockOnFirstGesture, { capture: true });
+    };
+  }, [handleUnmuteViewer, needsUnmute]);
 
   // Cleanup on page unmount
   useEffect(() => {
@@ -3226,7 +3243,7 @@ export function LiveStreamPage() {
         if (hasLiveWebRtc) {
           stopViewerRelay();
           stopUniversalRelay();
-        } else if (now - viewerWaitingSinceRef.current > 2500) {
+        } else if (now - viewerWaitingSinceRef.current > 1000) {
           const canUseMse = Boolean(
             res.relayAvailable &&
               res.relaySessionId &&
@@ -3413,7 +3430,7 @@ export function LiveStreamPage() {
 
         const el = remoteVideoRef.current;
         if (
-          Date.now() - mseStartedAt > 6000 &&
+          Date.now() - mseStartedAt > 3000 &&
           (!el || !el.buffered || el.buffered.length === 0)
         ) {
           mseFailedRef.current = true;
@@ -4195,7 +4212,12 @@ export function LiveStreamPage() {
           </div>
         ) : (remoteStream || relayUrl || universalActive) && hostActive ? (
           <div>
-            <div className="relative aspect-video w-full bg-black">
+            <div
+              onClick={() => {
+                if (needsUnmute) handleUnmuteViewer();
+              }}
+              className="relative aspect-video w-full bg-black"
+            >
               {(remoteStream || relayUrl) && (
                 <video
                   ref={attachRemoteVideoRef}
@@ -4712,6 +4734,7 @@ export function LiveStreamPage() {
               ) : (
                 <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                   {viewers.map((v) => {
+                    const isGuest = v.userId.startsWith('guest-');
                     const isStageOn = Boolean(v.stageAllowed);
                     return (
                       <div
@@ -4721,35 +4744,39 @@ export function LiveStreamPage() {
                         <div className="min-w-0">
                           <p className="truncate font-medium text-foreground">{v.name}</p>
                           <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                            {v.role}
-                            {isStageOn
-                              ? ` · ${t('followerStageOnBadge')}`
-                              : ` · ${t('followerStageOffBadge')}`}
+                            {isGuest ? 'Guest' : v.role}
+                            {!isGuest
+                              ? isStageOn
+                                ? ` · ${t('followerStageOnBadge')}`
+                                : ` · ${t('followerStageOffBadge')}`
+                              : ''}
                             {v.muted ? ` · ${t('followerMutedBadge')}` : ''}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={isStageOn ? 'primary' : 'outline'}
-                            onClick={() =>
-                              void handleToggleViewerStage({
-                                userId: v.userId,
-                                allowed: !isStageOn,
-                              })
-                            }
-                            className={
-                              isStageOn ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''
-                            }
-                          >
-                            {isStageOn ? (
-                              <Video className="size-3.5" />
-                            ) : (
-                              <VideoOff className="size-3.5" />
-                            )}
-                            {isStageOn ? 'ON' : 'OFF'}
-                          </Button>
+                          {!isGuest && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={isStageOn ? 'primary' : 'outline'}
+                              onClick={() =>
+                                void handleToggleViewerStage({
+                                  userId: v.userId,
+                                  allowed: !isStageOn,
+                                })
+                              }
+                              className={
+                                isStageOn ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''
+                              }
+                            >
+                              {isStageOn ? (
+                                <Video className="size-3.5" />
+                              ) : (
+                                <VideoOff className="size-3.5" />
+                              )}
+                              {isStageOn ? 'ON' : 'OFF'}
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"

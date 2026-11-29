@@ -2,7 +2,9 @@ import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -108,11 +110,42 @@ async function testConnection(): Promise<void> {
 
 void testConnection();
 
-export async function signInWithGoogle(): Promise<User> {
+export const GOOGLE_REDIRECT_PENDING_KEY = 'alfewz_google_redirect_role';
+
+export async function signInWithGoogle(redirectRole?: string): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    return cred.user;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    if (
+      redirectRole &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      try {
+        window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, redirectRole);
+      } catch {
+        // ignore storage restriction
+      }
+      await signInWithRedirect(auth, provider);
+      throw new Error('REDIRECTING_GOOGLE');
+    }
+    throw err;
+  }
+}
+
+export async function consumeGoogleRedirectResult(): Promise<User | null> {
+  try {
+    const cred = await getRedirectResult(auth);
+    return cred?.user ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

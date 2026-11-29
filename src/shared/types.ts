@@ -28,6 +28,7 @@ export type NavTab =
   | 'notifications'
   | 'meetings'
   | 'liveStream'
+  | 'websiteCms'
   | 'studyHome'
   | 'studyLibrary'
   | 'studyBook'
@@ -561,4 +562,94 @@ export interface StudentLoginLinkRecord {
   use_count: number;
   revoked: boolean;
 }
+
+export type CenterPresetImageKey =
+  | 'hero_classroom'
+  | 'live_studio'
+  | 'library_kitab'
+  | 'hifz_circle'
+  | 'logo';
+
+export interface CenterProfile {
+  name_en: string;
+  name_am: string;
+  tagline_en: string;
+  tagline_am: string;
+  about_en: string;
+  about_am: string;
+  phone: string;
+  email: string;
+  address_en: string;
+  address_am: string;
+  website_url: string;
+  telegram_url: string;
+  youtube_url: string;
+  updated_at: string;
+}
+
+export interface BlogPost {
+  id: string;
+  slug: string;
+  title_en: string;
+  title_am: string;
+  excerpt_en: string;
+  excerpt_am: string;
+  body_en: string;
+  body_am: string;
+  category: string;
+  cover_image_url: string;
+  preset_image: CenterPresetImageKey;
+  author_name: string;
+  status: 'published' | 'draft';
+  published_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CenterMediaItem {
+  id: string;
+  type: 'photo' | 'video';
+  title_en: string;
+  title_am: string;
+  description_en: string;
+  description_am: string;
+  url: string;
+  video_url: string;
+  preset_image: CenterPresetImageKey;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CenterComment {
+  id: string;
+  author_name: string;
+  author_role_label: string;
+  rating: number;
+  message: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reply_text: string;
+  created_at: string;
+}
+
+export interface PublicSiteBundle {
+  centerProfile: CenterProfile;
+  blogPosts: BlogPost[];
+  mediaItems: CenterMediaItem[];
+  comments: CenterComment[];
+  courses: Array<{
+    id: string;
+    title: string;
+    level: string;
+    description: string;
+  }>;
+  liveStream: {
+    title_en: string;
+    title_am: string;
+    is_live: boolean;
+    embed_url: string;
+    hostActive: boolean;
+    updated_at: string;
+  };
+}
+
 

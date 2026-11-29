@@ -1,12 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
-import { Button, Field, Input, LanguageSwitch, ROLE_ICONS } from '../components/ui.tsx';
-import { apiFetch, getClientLocalClock, setStoredToken, useToast } from '../lib/api.tsx';
+import { Button, Field, Input, LanguageSwitch, ROLE_ICONS, Select } from '../components/ui.tsx';
+import { ApiError, apiFetch, getClientLocalClock, setStoredToken, useToast } from '../lib/api.tsx';
+import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
-import { isValidRole } from '../shared/roles.ts';
+import { ROLES, isValidRole } from '../shared/roles.ts';
 import type { PublicUser, Role, StudentMeetingAssignment } from '../shared/types.ts';
 
 export function LoginPage() {
@@ -15,23 +16,94 @@ export function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { t, roleLabel } = useI18n();
   const toast = useToast();
-  const { connectGoogle, ensureUserDocs, syncMeetingAssignmentToCloud } = useFirebase();
+  const {
+    firebaseUser,
+    connectGoogle,
+    ensureUserDocs,
+    syncMeetingAssignmentToCloud,
+  } = useFirebase();
 
   const linkToken = searchParams.get('token');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [linkBusy, setLinkBusy] = useState(Boolean(isValidRole(role) && linkToken));
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [suggestedRoles, setSuggestedRoles] = useState<Role[]>([]);
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [demoAccounts, setDemoAccounts] = useState<Partial<Record<Role, { email: string; full_name: string }>>>({});
   const attemptedLinkRef = useRef<string | null>(null);
+  const redirectCompletedRef = useRef(false);
+
+  const completeFirebasePortalLogin = useCallback(
+    async (fbUser: NonNullable<typeof firebaseUser>, targetRole: Role) => {
+      const idToken = await fbUser.getIdToken();
+      const { localTime, localDate } = getClientLocalClock();
+      const res = await apiFetch<{
+        token: string;
+        user: PublicUser;
+        assignedMeeting?: StudentMeetingAssignment | null;
+      }>('/api/auth/firebase', {
+        method: 'POST',
+        body: JSON.stringify({ idToken, role: targetRole, localTime, localDate }),
+      });
+
+      setStoredToken(res.token);
+      void ensureUserDocs(fbUser, targetRole, res.user.id).catch(() => {});
+
+      if (targetRole === 'student' && res.assignedMeeting) {
+        syncMeetingAssignmentToCloud(res.assignedMeeting, res.assignedMeeting.slot_label).catch(
+          () => {}
+        );
+        toast.success(
+          t('autoAssignedNotice', {
+            ustaz: res.assignedMeeting.slot_label,
+            time: `${res.assignedMeeting.scheduled_time}–${res.assignedMeeting.end_time}`,
+          })
+        );
+      }
+      navigate(`/app/${targetRole}`, { replace: true });
+    },
+    [ensureUserDocs, navigate, syncMeetingAssignmentToCloud, t, toast]
+  );
 
   useEffect(() => {
     apiFetch<{ accounts: Partial<Record<Role, { email: string; full_name: string }>> }>('/api/auth/demo-accounts')
       .then((res) => setDemoAccounts(res.accounts))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setLoginError(null);
+    setSuggestedRoles([]);
+  }, [role]);
+
+  // Complete Google Sign-in automatically when returning from signInWithRedirect fallback
+  useEffect(() => {
+    if (!isValidRole(role) || !firebaseUser || redirectCompletedRef.current) return;
+    let pendingRole: string | null = null;
+    try {
+      pendingRole = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
+    } catch {
+      pendingRole = null;
+    }
+    if (!pendingRole || pendingRole !== role) return;
+    redirectCompletedRef.current = true;
+    try {
+      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    } catch {
+      // ignore
+    }
+    setBusy(true);
+    completeFirebasePortalLogin(firebaseUser, role)
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        setLoginError(msg);
+      })
+      .finally(() => setBusy(false));
+  }, [role, firebaseUser, completeFirebasePortalLogin]);
 
   useEffect(() => {
     if (!isValidRole(role) || !linkToken) {
@@ -90,8 +162,36 @@ export function LoginPage() {
   const Icon = ROLE_ICONS[activeRole];
   const demo = demoAccounts[activeRole];
 
+  function surfaceError(err: unknown) {
+    const code = err instanceof Error ? err.message : String(err);
+    const rolesFromApi = err instanceof ApiError && err.allowedRoles ? err.allowedRoles : [];
+    setSuggestedRoles(rolesFromApi.filter((r) => r !== activeRole));
+
+    let friendly = code;
+    if (code === 'INACTIVE') {
+      friendly = t('inactive');
+    } else if (code === 'WRONG_ROLE') {
+      friendly = t('wrongRole', { role: roleLabel(activeRole) });
+    } else if (code === 'ACCOUNT_NOT_PROVISIONED') {
+      friendly = t('accountNotProvisioned');
+    } else if (code.includes('Invalid email or password')) {
+      friendly = t('invalidCredentialsHint');
+    } else if (code.includes('auth/unauthorized-domain')) {
+      friendly = t('googleDomainError');
+    } else if (code.includes('auth/popup-blocked')) {
+      friendly = t('googlePopupBlocked');
+    } else if (code === 'REDIRECTING_GOOGLE' || code.includes('popup-closed-by-user')) {
+      return;
+    }
+
+    setLoginError(friendly);
+    toast.error(friendly);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setLoginError(null);
+    setSuggestedRoles([]);
     setBusy(true);
     try {
       if (mode === 'forgot') {
@@ -130,49 +230,21 @@ export function LoginPage() {
       }
       navigate(`/app/${activeRole}`, { replace: true });
     } catch (err) {
-      const code = err instanceof Error ? err.message : String(err);
-      if (code === 'INACTIVE') toast.error(t('inactive'));
-      else if (code === 'WRONG_ROLE') toast.error(t('wrongRole', { role: roleLabel(activeRole) }));
-      else toast.error(code);
+      surfaceError(err);
     } finally {
       setBusy(false);
     }
   }
 
   async function handleGoogleSignIn() {
+    setLoginError(null);
+    setSuggestedRoles([]);
     setBusy(true);
     try {
-      const fbUser = await connectGoogle();
-      const idToken = await fbUser.getIdToken();
-      const { localTime, localDate } = getClientLocalClock();
-      const res = await apiFetch<{
-        token: string;
-        user: PublicUser;
-        assignedMeeting?: StudentMeetingAssignment | null;
-      }>('/api/auth/firebase', {
-        method: 'POST',
-        body: JSON.stringify({ idToken, role: activeRole, localTime, localDate }),
-      });
-      await ensureUserDocs(fbUser, activeRole, res.user.id);
-      if (activeRole === 'student' && res.assignedMeeting) {
-        syncMeetingAssignmentToCloud(res.assignedMeeting, res.assignedMeeting.slot_label).catch(
-          () => {}
-        );
-        toast.success(
-          t('autoAssignedNotice', {
-            ustaz: res.assignedMeeting.slot_label,
-            time: `${res.assignedMeeting.scheduled_time}–${res.assignedMeeting.end_time}`,
-          })
-        );
-      }
-      setStoredToken(res.token);
-      navigate(`/app/${activeRole}`, { replace: true });
+      const fbUser = await connectGoogle(activeRole);
+      await completeFirebasePortalLogin(fbUser, activeRole);
     } catch (err) {
-      const code = err instanceof Error ? err.message : String(err);
-      if (code === 'INACTIVE') toast.error(t('inactive'));
-      else if (code === 'ACCOUNT_NOT_PROVISIONED') toast.error(t('accountNotProvisioned'));
-      else if (code === 'WRONG_ROLE') toast.error(t('wrongRole', { role: roleLabel(activeRole) }));
-      else if (!code.includes('popup-closed-by-user')) toast.error(code);
+      surfaceError(err);
     } finally {
       setBusy(false);
     }
@@ -235,6 +307,27 @@ export function LoginPage() {
                   <Icon className="size-5" />
                 </span>
               </div>
+
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t('switchPortalRole')}
+                </span>
+                <Select
+                  value={activeRole}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (isValidRole(next)) navigate(`/login/${next}`);
+                  }}
+                  className="h-8 w-auto min-w-[160px] text-xs"
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {roleLabel(r)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
               {(activeRole === 'admin' || activeRole === 'owner') && (
                 <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-muted p-1">
                   {(['admin', 'owner'] as const).map((r) => (
@@ -252,6 +345,7 @@ export function LoginPage() {
                   ))}
                 </div>
               )}
+
               <h2 className="font-display text-2xl font-semibold text-foreground">
                 {t('loginTitle', { role: roleLabel(role) })}
               </h2>
@@ -264,6 +358,29 @@ export function LoginPage() {
               </div>
             )}
 
+            {loginError && (
+              <div className="mb-4 space-y-2 rounded-xl border border-destructive/35 bg-destructive/10 p-3.5 text-xs text-destructive">
+                <div className="flex items-start gap-2 font-medium">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                  <span>{loginError}</span>
+                </div>
+                {suggestedRoles.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {suggestedRoles.map((sr) => (
+                      <button
+                        key={sr}
+                        type="button"
+                        onClick={() => navigate(`/login/${sr}`)}
+                        className="rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                      >
+                        {t('signInAsRole', { role: roleLabel(sr) })}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {linkBusy ? (
               <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
                 <Loader2 className="size-8 animate-spin text-primary" />
@@ -273,90 +390,104 @@ export function LoginPage() {
               </div>
             ) : (
               <>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Field label={t('email')}>
-                <Input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@alhudagateway.et"
-                />
-              </Field>
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <Field label={t('email')}>
+                    <Input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@alhudagateway.et"
+                    />
+                  </Field>
 
-              {mode === 'login' && (
-                <Field label={t('password')}>
-                  <Input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                  />
-                </Field>
-              )}
+                  {mode === 'login' && (
+                    <Field label={t('password')}>
+                      <div className="relative">
+                        <Input
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="pr-10"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label="Toggle password visibility"
+                          className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                        >
+                          {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                        </button>
+                      </div>
+                    </Field>
+                  )}
 
-              <Button type="submit" className="w-full" disabled={busy}>
-                {mode === 'forgot'
-                  ? t('sendReset')
-                  : busy
-                  ? t('signingIn')
-                  : t('signIn')}
-              </Button>
-            </form>
+                  <Button type="submit" className="w-full" disabled={busy}>
+                    {mode === 'forgot'
+                      ? t('sendReset')
+                      : busy
+                      ? t('signingIn')
+                      : t('signIn')}
+                  </Button>
+                </form>
 
-            {mode === 'login' && (
-              <div className="mt-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={busy}
-                  onClick={handleGoogleSignIn}
-                >
-                  {t('signInGoogle')}
-                </Button>
-              </div>
-            )}
+                {mode === 'login' && (
+                  <div className="mt-3">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full"
+                      disabled={busy}
+                      onClick={handleGoogleSignIn}
+                    >
+                      {t('signInGoogle')}
+                    </Button>
+                  </div>
+                )}
 
-            {mode === 'login' && activeRole === 'student' && (
-              <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
-                {t('adminIssuedAccountNote')}
-              </div>
-            )}
+                {mode === 'login' && activeRole === 'student' && (
+                  <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
+                    {t('adminIssuedAccountNote')}
+                  </div>
+                )}
 
-            {mode === 'login' && activeRole !== 'student' && demo && (
-              <div className="mt-4 rounded-xl border border-border bg-muted/50 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {t('demoPasswordNote', { pw: 'Demo1234!' })}
-                  </span>
+                {mode === 'login' && activeRole !== 'student' && demo && (
+                  <div className="mt-4 rounded-xl border border-border bg-muted/50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {t('demoPasswordNote', { pw: 'Demo1234!' })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmail(demo.email);
+                          setPassword('Demo1234!');
+                          setLoginError(null);
+                        }}
+                        className="text-xs font-semibold text-primary underline-offset-4 hover:underline"
+                      >
+                        {t('demoQuickFill', { email: demo.email })}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-5 flex items-center justify-between text-xs text-muted-foreground">
                   <button
                     type="button"
-                    onClick={() => {
-                      setEmail(demo.email);
-                      setPassword('Demo1234!');
-                    }}
-                    className="text-xs font-semibold text-primary underline-offset-4 hover:underline"
+                    onClick={() => setMode(mode === 'login' ? 'forgot' : 'login')}
+                    className="underline-offset-4 hover:text-foreground hover:underline"
                   >
-                    {t('demoQuickFill', { email: demo.email })}
+                    {mode === 'login' ? t('forgot') : t('back')}
                   </button>
+                  <Link to="/reset-password" className="underline-offset-4 hover:text-foreground hover:underline">
+                    {t('newPassword')}
+                  </Link>
                 </div>
-              </div>
-            )}
-
-            <div className="mt-5 flex items-center justify-between text-xs text-muted-foreground">
-              <button
-                type="button"
-                onClick={() => setMode(mode === 'login' ? 'forgot' : 'login')}
-                className="underline-offset-4 hover:text-foreground hover:underline"
-              >
-                {mode === 'login' ? t('forgot') : t('back')}
-              </button>
-              <Link to="/reset-password" className="underline-offset-4 hover:text-foreground hover:underline">
-                {t('newPassword')}
-              </Link>
-            </div>
               </>
             )}
           </div>

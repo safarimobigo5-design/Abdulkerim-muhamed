@@ -12,14 +12,36 @@ import type {
   UstazSlot,
 } from '../shared/types.ts';
 
+const TOKEN_STORAGE_KEY = 'alfewz_portal_token';
 let memoryToken: string | null = null;
 
 export function getStoredToken(): string | null {
-  return memoryToken;
+  if (memoryToken) return memoryToken;
+  try {
+    const s = window.sessionStorage.getItem(TOKEN_STORAGE_KEY) || window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (s) {
+      memoryToken = s;
+      return s;
+    }
+  } catch {
+    // ignore restricted storage
+  }
+  return null;
 }
 
 export function setStoredToken(token: string | null): void {
   memoryToken = token;
+  try {
+    if (token) {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore restricted storage
+  }
 }
 
 export function getClientLocalClock(): { localTime: string; localDate: string } {
@@ -29,6 +51,17 @@ export function getClientLocalClock(): { localTime: string; localDate: string } 
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return { localTime, localDate: `${y}-${m}-${day}` };
+}
+
+export class ApiError extends Error {
+  status: number;
+  allowedRoles?: Role[];
+
+  constructor(message: string, status: number, allowedRoles?: Role[]) {
+    super(message);
+    this.status = status;
+    this.allowedRoles = allowedRoles;
+  }
 }
 
 export async function apiFetch<T>(
@@ -44,9 +77,19 @@ export async function apiFetch<T>(
   if (options.role) headers.set('x-active-role', options.role);
 
   const res = await fetch(path, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    allowedRoles?: Role[];
+  };
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    if (res.status === 401 && path.startsWith('/api/bootstrap')) {
+      setStoredToken(null);
+    }
+    throw new ApiError(
+      data.error || `Request failed (${res.status})`,
+      res.status,
+      Array.isArray(data.allowedRoles) ? data.allowedRoles : undefined
+    );
   }
   return data as T;
 }
