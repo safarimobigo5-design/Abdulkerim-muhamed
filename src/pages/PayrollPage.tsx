@@ -93,7 +93,11 @@ export function PayrollPage() {
     try {
       const res = await apiFetch<PayrollPayload>('/api/payroll', { role: activeRole });
       setData(res);
-      setSettingsForm(res.settings);
+      setSettingsForm({
+        referral_default: res?.settings?.referral_default ?? 150,
+        referral_by_role: res?.settings?.referral_by_role ?? {},
+        supervisor_penalty: res?.settings?.supervisor_penalty ?? 200,
+      });
       if (res.staffUsers.length > 0) {
         const firstId = res.staffUsers[0].id;
         setSalaryForm((prev) => (prev.user_id ? prev : { ...prev, user_id: firstId }));
@@ -654,10 +658,10 @@ export function PayrollPage() {
                         <Input
                           type="number"
                           min={0}
-                          value={settingsForm.referral_by_role[r] ?? ''}
-                          placeholder={String(settingsForm.referral_default)}
+                          value={settingsForm?.referral_by_role?.[r] ?? ''}
+                          placeholder={String(settingsForm?.referral_default ?? 150)}
                           onChange={(e) => {
-                            const next = { ...settingsForm.referral_by_role };
+                            const next = { ...(settingsForm?.referral_by_role ?? {}) };
                             if (e.target.value === '') delete next[r];
                             else next[r] = Number(e.target.value);
                             setSettingsForm({ ...settingsForm, referral_by_role: next });

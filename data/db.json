@@ -182,16 +182,6 @@
     }
   ],
   "sessions": {
-    "66d0fe16c0abc28b8480eea3e0f8ee7e5387107842794f5c": {
-      "userId": "u-fb-mwvpbrw6-irfun",
-      "role": "admin",
-      "createdAt": "2026-11-27T14:37:12.521Z"
-    },
-    "9778347aa1e8a7d5136c6e658550269d2eb158fd6eacb6ee": {
-      "userId": "u-owner",
-      "role": "owner",
-      "createdAt": "2026-11-29T15:01:14.167Z"
-    },
     "34ae2c9eb30a59db68a5b68e0d0c5685a9f58599e4b67ea0": {
       "userId": "u-student-1",
       "role": "student",
@@ -212,10 +202,15 @@
       "role": "finance",
       "createdAt": "2026-11-29T15:01:14.397Z"
     },
-    "5c8a4ee0cac1cfc8a6a0fd9699af42685ecd36ed1e7146bc": {
-      "userId": "u-admin",
+    "f9248c37326ed25c3ee49a07f73227118a5d7e2fe1cdce96": {
+      "userId": "u-fb-mwvpbrw6-irfun",
       "role": "admin",
-      "createdAt": "2026-11-29T15:03:13.802Z"
+      "createdAt": "2026-11-29T15:33:29.964Z"
+    },
+    "27d398b39d9f3fa42d2f4a73a3767a81b528940081630fb2": {
+      "userId": "u-owner",
+      "role": "owner",
+      "createdAt": "2026-11-29T15:39:49.330Z"
     }
   },
   "courses": [
@@ -225,7 +220,8 @@
       "level": "Beginner",
       "description": "Makharij, Sifat, and practical recitation fluency.",
       "is_active": true,
-      "created_at": "2026-09-04T15:37:20.919Z"
+      "created_at": "2026-09-04T15:37:20.919Z",
+      "monthly_fee_etb": 1200
     },
     {
       "id": "c-2",
@@ -233,7 +229,8 @@
       "level": "Intermediate",
       "description": "Core sentence structure, verb conjugation, and reading.",
       "is_active": true,
-      "created_at": "2026-09-09T15:37:20.919Z"
+      "created_at": "2026-09-09T15:37:20.919Z",
+      "monthly_fee_etb": 1500
     },
     {
       "id": "c-3",
@@ -241,7 +238,8 @@
       "level": "Track A",
       "description": "Daily guided Hifz and revision checkpoints.",
       "is_active": true,
-      "created_at": "2026-09-24T15:37:20.919Z"
+      "created_at": "2026-09-24T15:37:20.919Z",
+      "monthly_fee_etb": 1500
     },
     {
       "id": "c-4",
@@ -249,7 +247,8 @@
       "level": "Foundation",
       "description": "Everyday worship rulings and character ethics.",
       "is_active": false,
-      "created_at": "2026-10-04T15:37:20.919Z"
+      "created_at": "2026-10-04T15:37:20.919Z",
+      "monthly_fee_etb": 1000
     }
   ],
   "groups": [
@@ -977,6 +976,96 @@
     }
   ],
   "notifications": [
+    {
+      "id": "not-mx208lj7-4s050",
+      "user_id": null,
+      "target_role": "operator",
+      "title_en": "New Website student (2400 ETB): Test Regular Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (2400 ብር)፦ Test Regular Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.707Z"
+    },
+    {
+      "id": "not-mx208lj7-yptq2",
+      "user_id": null,
+      "target_role": "owner",
+      "title_en": "New Website student (2400 ETB): Test Regular Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (2400 ብር)፦ Test Regular Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.707Z"
+    },
+    {
+      "id": "not-mx208lj7-5wcr4",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New Website student (2400 ETB): Test Regular Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (2400 ብር)፦ Test Regular Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.707Z"
+    },
+    {
+      "id": "not-mx208lj7-34qxl",
+      "user_id": null,
+      "target_role": "finance",
+      "title_en": "New Website student (2400 ETB): Test Regular Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (2400 ብር)፦ Test Regular Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.707Z"
+    },
+    {
+      "id": "not-mx208liz-bl2j0",
+      "user_id": null,
+      "target_role": "operator",
+      "title_en": "New Website student (Free Trial Class): Test Trial Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (ነጻ የሙከራ ክላስ)፦ Test Trial Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.699Z"
+    },
+    {
+      "id": "not-mx208liz-ypsrg",
+      "user_id": null,
+      "target_role": "owner",
+      "title_en": "New Website student (Free Trial Class): Test Trial Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (ነጻ የሙከራ ክላስ)፦ Test Trial Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.699Z"
+    },
+    {
+      "id": "not-mx208liz-9t1cg",
+      "user_id": null,
+      "target_role": "admin",
+      "title_en": "New Website student (Free Trial Class): Test Trial Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (ነጻ የሙከራ ክላስ)፦ Test Trial Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.699Z"
+    },
+    {
+      "id": "not-mx208liz-czhyn",
+      "user_id": null,
+      "target_role": "finance",
+      "title_en": "New Website student (Free Trial Class): Test Trial Student",
+      "title_am": "ከድረገጽ አዲስ ተማሪ (ነጻ የሙከራ ክላስ)፦ Test Trial Student",
+      "link": "/students?status=pending",
+      "is_read": false,
+      "created_at": "2026-11-29T15:39:20.699Z"
+    },
+    {
+      "id": "not-mx2023cv-gx6ss",
+      "user_id": null,
+      "target_role": null,
+      "title_en": "Live broadcast started now (camera): Alfewz Direct Live Stream (StreamYard)",
+      "title_am": "ቀጥታ ስርጭት አሁን ተጀምሯል፦ ቀጥታ የስርጭት ክፍል (StreamYard Live)",
+      "link": "/live",
+      "is_read": false,
+      "created_at": "2026-11-29T15:34:17.215Z"
+    },
     {
       "id": "not-mx1nyuia-yt0kv",
       "user_id": null,
@@ -3318,7 +3407,7 @@
     "embed_url": "",
     "is_live": true,
     "updated_by": "u-admin",
-    "updated_at": "2026-11-29T15:03:13.802Z"
+    "updated_at": "2026-11-30T14:44:49.757Z"
   },
   "e2eeKeys": {
     "u-fb-mwvpbrw6-irfun": {
@@ -3331,7 +3420,7 @@
         "ext": true
       },
       "fingerprint": "9A99-7DB0-1EF1-9835",
-      "updated_at": "2026-11-27T14:37:15.474Z"
+      "updated_at": "2026-11-29T15:33:30.785Z"
     },
     "u-admin": {
       "user_id": "u-admin",
@@ -3348,6 +3437,45 @@
   },
   "e2eeBackups": {},
   "studentLoginLinks": [
+    {
+      "id": "slink-mx2097og-tzh67",
+      "token_hash": "825330e57f3c171c93166281ab917a9c3c1da990ae20b8b568e119da477dfdec",
+      "student_id": "st-mx208liz-3v5fu",
+      "user_id": "u-st-mx2097mw-jz9wg",
+      "target_role": "student",
+      "created_by": "u-owner",
+      "created_at": "2026-11-29T15:39:49.408Z",
+      "expires_at": "2026-12-29T15:39:49.408Z",
+      "last_used_at": "2026-11-29T15:39:49.426Z",
+      "use_count": 1,
+      "revoked": true
+    },
+    {
+      "id": "slink-mx206fhi-tqdu6",
+      "token_hash": "b7eb33945a336c67ccac3b9ffd458da82ca6d2c9c3404dd2e4c198391ccea0df",
+      "student_id": null,
+      "user_id": "u-fb-mwvpbrw6-irfun",
+      "target_role": "owner",
+      "created_by": "u-fb-mwvpbrw6-irfun",
+      "created_at": "2026-11-29T15:37:39.558Z",
+      "expires_at": "2026-12-29T15:37:39.558Z",
+      "last_used_at": null,
+      "use_count": 0,
+      "revoked": false
+    },
+    {
+      "id": "slink-mx205689-0o8p4",
+      "token_hash": "b4d7882358eac13292cb5dce7ed19cae83834e9b54259de1ec519a91aa355127",
+      "student_id": null,
+      "user_id": "u-mwxssdwo-h6w54",
+      "target_role": "operator",
+      "created_by": "u-fb-mwvpbrw6-irfun",
+      "created_at": "2026-11-29T15:36:40.905Z",
+      "expires_at": "2026-12-29T15:36:40.905Z",
+      "last_used_at": null,
+      "use_count": 0,
+      "revoked": false
+    },
     {
       "id": "slink-mwz1mil6-1q62b",
       "token_hash": "1939361931de9963f9ca741cede46e11f37a689d756743cc1bf35b7a1273ab08",
@@ -3426,7 +3554,8 @@
     "website_url": "",
     "telegram_url": "https://t.me/alfewzacademy",
     "youtube_url": "",
-    "updated_at": "2026-11-29T09:55:42.543Z"
+    "updated_at": "2026-11-29T09:55:42.543Z",
+    "portal_base_url": ""
   },
   "blogPosts": [
     {

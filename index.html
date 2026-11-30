@@ -36,6 +36,75 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (function () {
+        if (typeof window === 'undefined') return;
+        function recoverFromStaleCache(msg) {
+          if (!msg) return;
+          var isStale =
+            msg.indexOf('Failed to fetch dynamically imported module') !== -1 ||
+            msg.indexOf('Importing a module script failed') !== -1 ||
+            msg.indexOf('Loading chunk') !== -1 ||
+            msg.indexOf("Cannot read properties of undefined (reading 'admin')") !== -1 ||
+            msg.indexOf("Cannot read properties of undefined (reading 'student')") !== -1;
+          if (!isStale) return;
+          try {
+            if (window.sessionStorage.getItem('alfewz_cache_heal')) return;
+            window.sessionStorage.setItem('alfewz_cache_heal', '1');
+          } catch (e) {}
+          var tasks = [];
+          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+            tasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              })
+            );
+          }
+          if ('caches' in window && caches.keys) {
+            tasks.push(
+              caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              })
+            );
+          }
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
+        }
+        function purgeLegacyServiceWorkers() {
+          if (!('serviceWorker' in navigator) || !navigator.serviceWorker.getRegistrations) return;
+          navigator.serviceWorker
+            .getRegistrations()
+            .then(function (regs) {
+              if (!regs || regs.length === 0) return;
+              var tasks = regs.map(function (r) { return r.unregister(); });
+              if ('caches' in window && caches.keys) {
+                tasks.push(
+                  caches.keys().then(function (keys) {
+                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                  })
+                );
+              }
+              Promise.all(tasks).finally(function () {
+                try {
+                  if (window.sessionStorage.getItem('alfewz_sw_killed')) return;
+                  window.sessionStorage.setItem('alfewz_sw_killed', '1');
+                } catch (e) {}
+                window.location.reload();
+              });
+            })
+            .catch(function () {});
+        }
+        purgeLegacyServiceWorkers();
+        window.addEventListener('error', function (e) {
+          recoverFromStaleCache((e && e.message) || '');
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason;
+          recoverFromStaleCache(typeof r === 'string' ? r : (r && r.message) || '');
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

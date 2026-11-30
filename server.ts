@@ -8,6 +8,12 @@ import { createServer as createViteServer } from 'vite';
 import { analyzeStudentNotes, prioritizeFollowupCases } from './server/ai.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
+import {
+  buildPublicPortalUrl,
+  normalizeOrigin,
+  resolvePublicPortalOrigin,
+  toPublicOrigin,
+} from './src/shared/publicUrl.ts';
 import { isValidRole, perms, submissionTarget } from './src/shared/roles.ts';
 import type {
   AccountRecord,
@@ -181,11 +187,46 @@ function issueStudentLoginLinkRecord(
   return { loginPath: issued.loginPath, expiresAt: issued.expiresAt };
 }
 
+function getRequestOrigin(req?: Request): string {
+  if (!req) return '';
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+    .split(',')[0]
+    .trim();
+  const host = forwardedHost || String(req.headers.host || '').trim();
+  if (!host) return '';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim();
+  const proto = forwardedProto || (host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https');
+  return normalizeOrigin(`${proto}://${host}`);
+}
+
+function getServerPublicAppUrl(db: ReturnType<typeof loadDb>, req?: Request): string {
+  const envPublic = process.env.PUBLIC_APP_URL || process.env.SHARED_APP_URL || '';
+  const envApp = process.env.APP_URL || '';
+  const reqOrigin = getRequestOrigin(req);
+  return resolvePublicPortalOrigin({
+    configuredPortalUrl: db.centerProfile?.portal_base_url,
+    envPublicUrl: envPublic,
+    serverPublicUrl: envApp,
+    currentOrigin: reqOrigin,
+  });
+}
+
 async function verifyFirebaseIdToken(
   idToken: string
 ): Promise<{ email: string; emailVerified: boolean; displayName?: string; localId?: string } | null> {
-  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
+  const cfgPath = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
+  ].find((p) => fs.existsSync(p));
+  if (!cfgPath) return null;
+  let cfg: { apiKey?: string } = {};
+  try {
+    cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
+  } catch {
+    return null;
+  }
   if (!cfg.apiKey) return null;
   const lookupRes = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
@@ -1406,6 +1447,7 @@ async function startServer() {
       ustazSlots,
       notifications,
       counts,
+      publicAppUrl: getServerPublicAppUrl(db, req),
       liveStream: sanitizeLiveStreamForRole(db, role),
       liveHostActive: liveBroadcast.active,
       liveHostMode: liveBroadcast.mode,
@@ -1800,7 +1842,15 @@ async function startServer() {
       createdBy: req.authUser!.id,
     });
     saveDb();
-    res.json({ ...issued, fullName: acc.full_name, studentName: acc.full_name });
+    const publicAppUrl = getServerPublicAppUrl(db, req);
+    const loginUrl = buildPublicPortalUrl(issued.loginPath, { serverPublicUrl: publicAppUrl });
+    res.json({
+      ...issued,
+      loginUrl,
+      publicAppUrl,
+      fullName: acc.full_name,
+      studentName: acc.full_name,
+    });
   });
 
   app.post('/api/users/:id/revoke-login-links', requireAuth, (req: AuthedRequest, res) => {
@@ -1849,7 +1899,15 @@ async function startServer() {
       createdBy: req.authUser!.id,
     });
     saveDb();
-    res.json({ ...issued, fullName: acc.full_name, studentName: acc.full_name });
+    const publicAppUrl = getServerPublicAppUrl(db, req);
+    const loginUrl = buildPublicPortalUrl(issued.loginPath, { serverPublicUrl: publicAppUrl });
+    res.json({
+      ...issued,
+      loginUrl,
+      publicAppUrl,
+      fullName: acc.full_name,
+      studentName: acc.full_name,
+    });
   });
 
   // Students
@@ -1897,6 +1955,86 @@ async function startServer() {
     return rounded;
   }
 
+  function sanitizeFeeAmountEtb(raw: unknown): number | null {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.min(1_000_000, Math.round(n));
+  }
+
+  function sanitizeEnrollmentType(raw: unknown): 'trial' | 'regular' {
+    return raw === 'trial' ? 'trial' : 'regular';
+  }
+
+  function phonesMatchForStatusLookup(storedPhone: string, providedPhone: string): boolean {
+    const a = storedPhone.replace(/\D+/g, '');
+    const b = providedPhone.replace(/\D+/g, '');
+    if (a.length < 6 || b.length < 6) return false;
+    if (a === b) return true;
+    const tailLen = Math.min(9, a.length, b.length);
+    return tailLen >= 8 && a.slice(-tailLen) === b.slice(-tailLen);
+  }
+
+  function ensureStudentAccountAndIssueLoginLink(
+    db: ReturnType<typeof loadDb>,
+    st: Student,
+    actorId: string
+  ): { ok: true; loginPath: string; expiresAt: string } | { ok: false; error: string } {
+    if (st.status === 'left' || st.status === 'cancelled') {
+      return { ok: false, error: 'Cannot issue login link for a student who left or was cancelled' };
+    }
+    let account = db.accounts.find(
+      (a) =>
+        ((st.user_id && a.id === st.user_id) || a.student_id === st.id) &&
+        a.roles.includes('student') &&
+        a.roles.every((r) => r === 'student')
+    );
+
+    if (!account && st.user_id) {
+      const linked = db.accounts.find((a) => a.id === st.user_id);
+      if (linked && linked.roles.some((r) => r !== 'student')) {
+        return {
+          ok: false,
+          error: 'Linked account holds staff roles; create a dedicated student account first',
+        };
+      }
+    }
+
+    if (account) {
+      if (!account.is_active) {
+        return { ok: false, error: 'INACTIVE' };
+      }
+      st.user_id = account.id;
+      account.student_id = st.id;
+    } else {
+      const baseSlug = st.id.replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'student';
+      let email = `student.${baseSlug}@student.alhudagateway.et`;
+      if (db.accounts.some((a) => a.email.toLowerCase() === email)) {
+        email = `student.${baseSlug}.${crypto.randomBytes(3).toString('hex')}@student.alhudagateway.et`;
+      }
+      account = {
+        id: makeId('u-st'),
+        email,
+        password: hashPassword(crypto.randomBytes(24).toString('hex')),
+        full_name: st.full_name,
+        phone: st.phone || '',
+        is_active: true,
+        roles: ['student'],
+        student_id: st.id,
+        created_at: new Date().toISOString(),
+      };
+      db.accounts.push(account);
+      st.user_id = account.id;
+    }
+
+    const issued = issueStudentLoginLinkRecord(db, {
+      studentId: st.id,
+      userId: account.id,
+      createdBy: actorId,
+    });
+    return { ok: true, loginPath: issued.loginPath, expiresAt: issued.expiresAt };
+  }
+
   app.post('/api/students', requireAuth, (req: AuthedRequest, res) => {
     const role = req.activeRole!;
     const user = req.authUser!;
@@ -1914,6 +2052,8 @@ async function startServer() {
       source,
       start_date,
       paid_months,
+      enrollment_type,
+      fee_amount_etb,
       remaining_lessons,
       preferred_start_time,
       preferred_end_time,
@@ -1926,9 +2066,20 @@ async function startServer() {
     const cleanGroupId = group_id && db.groups.some((g) => g.id === group_id) ? group_id : null;
     const cleanCourseId = course_id && db.courses.some((c) => c.id === course_id) ? course_id : null;
     const cleanStartDate = sanitizeDateYYYYMMDD(start_date) ?? new Date().toISOString().slice(0, 10);
-    const cleanPaidMonths = sanitizePaidMonths(paid_months);
+    const cleanEnrollmentType = sanitizeEnrollmentType(enrollment_type);
+    const cleanPaidMonths = cleanEnrollmentType === 'trial' ? 0 : sanitizePaidMonths(paid_months);
     const cleanPrefStart = sanitizeTimeHHMM(preferred_start_time);
     const cleanPrefEnd = sanitizeTimeHHMM(preferred_end_time);
+    const courseObj = cleanCourseId ? db.courses.find((c) => c.id === cleanCourseId) : undefined;
+    const explicitFee = sanitizeFeeAmountEtb(fee_amount_etb);
+    const computedFeeEtb =
+      explicitFee !== null
+        ? explicitFee
+        : cleanEnrollmentType === 'trial'
+        ? 0
+        : courseObj && cleanPaidMonths !== null
+        ? (courseObj.monthly_fee_etb ?? 1500) * cleanPaidMonths
+        : null;
 
     const student: Student = {
       id: makeId('st'),
@@ -1943,6 +2094,8 @@ async function startServer() {
       source: (source ?? '').trim().slice(0, 120),
       start_date: cleanStartDate,
       paid_months: cleanPaidMonths,
+      enrollment_type: cleanEnrollmentType,
+      fee_amount_etb: computedFeeEtb,
       remaining_lessons: (remaining_lessons ?? '').trim().slice(0, 500) || null,
       preferred_start_time: cleanPrefStart,
       preferred_end_time: cleanPrefEnd,
@@ -1983,6 +2136,8 @@ async function startServer() {
       leave_note,
       start_date,
       paid_months,
+      enrollment_type,
+      fee_amount_etb,
       remaining_lessons,
       preferred_start_time,
       preferred_end_time,
@@ -2005,6 +2160,8 @@ async function startServer() {
       source !== undefined ||
       start_date !== undefined ||
       paid_months !== undefined ||
+      enrollment_type !== undefined ||
+      fee_amount_etb !== undefined ||
       remaining_lessons !== undefined ||
       preferred_start_time !== undefined ||
       preferred_end_time !== undefined ||
@@ -2050,10 +2207,11 @@ async function startServer() {
         st.approved_at = new Date().toISOString();
         if (st.referrer_id) {
           const refAccount = db.accounts.find((a) => a.id === st.referrer_id);
-          const refRole = refAccount?.roles[0];
+          const refRole = refAccount?.roles?.[0];
           const amount =
-            (refRole && db.payrollSettings.referral_by_role[refRole]) ??
-            db.payrollSettings.referral_default;
+            (refRole && db.payrollSettings?.referral_by_role?.[refRole]) ??
+            db.payrollSettings?.referral_default ??
+            150;
           if (amount > 0) {
             const adj: PayrollAdjustment = {
               id: makeId('adj'),
@@ -2128,6 +2286,8 @@ async function startServer() {
       if (source !== undefined) st.source = source.trim().slice(0, 120);
       if (start_date !== undefined) st.start_date = sanitizeDateYYYYMMDD(start_date);
       if (paid_months !== undefined) st.paid_months = sanitizePaidMonths(paid_months);
+      if (enrollment_type !== undefined) st.enrollment_type = sanitizeEnrollmentType(enrollment_type);
+      if (fee_amount_etb !== undefined) st.fee_amount_etb = sanitizeFeeAmountEtb(fee_amount_etb);
       if (remaining_lessons !== undefined) {
         st.remaining_lessons = (remaining_lessons ?? '').trim().slice(0, 500) || null;
       }
@@ -2238,61 +2398,22 @@ async function startServer() {
         return;
       }
     }
-    if (st.status === 'left' || st.status === 'cancelled') {
-      res.status(400).json({ error: 'Cannot issue login link for a student who left or was cancelled' });
+    const result = ensureStudentAccountAndIssueLoginLink(db, st, actor.id);
+    if (!result.ok) {
+      const status = result.error.includes('staff roles') || result.error === 'INACTIVE' || result.error.startsWith('Cannot') ? 400 : 400;
+      res.status(status).json({ error: result.error });
       return;
     }
-
-    let account = db.accounts.find(
-      (a) =>
-        ((st.user_id && a.id === st.user_id) || a.student_id === st.id) &&
-        a.roles.includes('student') &&
-        a.roles.every((r) => r === 'student')
-    );
-
-    if (!account && st.user_id) {
-      const linked = db.accounts.find((a) => a.id === st.user_id);
-      if (linked && linked.roles.some((r) => r !== 'student')) {
-        res.status(400).json({ error: 'Linked account holds staff roles; create a dedicated student account first' });
-        return;
-      }
-    }
-
-    if (account) {
-      if (!account.is_active) {
-        res.status(400).json({ error: 'INACTIVE' });
-        return;
-      }
-      st.user_id = account.id;
-      account.student_id = st.id;
-    } else {
-      const baseSlug = st.id.replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'student';
-      let email = `student.${baseSlug}@student.alhudagateway.et`;
-      if (db.accounts.some((a) => a.email.toLowerCase() === email)) {
-        email = `student.${baseSlug}.${crypto.randomBytes(3).toString('hex')}@student.alhudagateway.et`;
-      }
-      account = {
-        id: makeId('u-st'),
-        email,
-        password: hashPassword(crypto.randomBytes(24).toString('hex')),
-        full_name: st.full_name,
-        phone: st.phone || '',
-        is_active: true,
-        roles: ['student'],
-        student_id: st.id,
-        created_at: new Date().toISOString(),
-      };
-      db.accounts.push(account);
-      st.user_id = account.id;
-    }
-
-    const issued = issueStudentLoginLinkRecord(db, {
-      studentId: st.id,
-      userId: account.id,
-      createdBy: actor.id,
-    });
     saveDb();
-    res.json({ ...issued, studentName: st.full_name });
+    const publicAppUrl = getServerPublicAppUrl(db, req);
+    const loginUrl = buildPublicPortalUrl(result.loginPath, { serverPublicUrl: publicAppUrl });
+    res.json({
+      loginPath: result.loginPath,
+      loginUrl,
+      publicAppUrl,
+      expiresAt: result.expiresAt,
+      studentName: st.full_name,
+    });
   });
 
   app.post('/api/students/:id/revoke-login-links', requireAuth, (req: AuthedRequest, res) => {
@@ -3295,16 +3416,18 @@ async function startServer() {
       return;
     }
     const db = loadDb();
-    const { title, level, description } = req.body as Partial<Course>;
+    const { title, level, description, monthly_fee_etb } = req.body as Partial<Course>;
     if (!title?.trim()) {
       res.status(400).json({ error: 'Course title required' });
       return;
     }
+    const fee = sanitizeFeeAmountEtb(monthly_fee_etb);
     const course: Course = {
       id: makeId('c'),
       title: title.trim(),
       level: (level ?? '').trim() || 'Foundation',
       description: (description ?? '').trim(),
+      monthly_fee_etb: fee !== null ? fee : 1500,
       is_active: true,
       created_at: new Date().toISOString(),
     };
@@ -3324,10 +3447,14 @@ async function startServer() {
       res.status(404).json({ error: 'Course not found' });
       return;
     }
-    const { title, level, description, is_active } = req.body as Partial<Course>;
+    const { title, level, description, is_active, monthly_fee_etb } = req.body as Partial<Course>;
     if (title !== undefined) course.title = title.trim();
     if (level !== undefined) course.level = level.trim();
     if (description !== undefined) course.description = description.trim();
+    if (monthly_fee_etb !== undefined) {
+      const fee = sanitizeFeeAmountEtb(monthly_fee_etb);
+      if (fee !== null) course.monthly_fee_etb = fee;
+    }
     if (is_active !== undefined) course.is_active = Boolean(is_active);
     saveDb();
     res.json({ course });
@@ -5688,10 +5815,11 @@ async function startServer() {
   // =========================================================================
   // Public Website Showcase, Blog, Media, Testimonials & Registration APIs
   // =========================================================================
-  function buildPublicSitePayload(db: ReturnType<typeof loadDb>) {
+  function buildPublicSitePayload(db: ReturnType<typeof loadDb>, req?: Request) {
     pruneLiveBroadcastState();
     return {
       centerProfile: db.centerProfile,
+      publicAppUrl: getServerPublicAppUrl(db, req),
       blogPosts: [...(db.blogPosts ?? [])]
         .filter((p) => p.status === 'published')
         .sort((a, b) => (a.published_at < b.published_at ? 1 : -1)),
@@ -5706,6 +5834,7 @@ async function startServer() {
           title: c.title,
           level: c.level,
           description: c.description,
+          monthly_fee_etb: c.monthly_fee_etb ?? 1500,
         })),
       liveStream: {
         title_en: db.liveStream.title_en,
@@ -5718,9 +5847,9 @@ async function startServer() {
     };
   }
 
-  app.get('/api/public/site-bundle', (_req, res) => {
+  app.get('/api/public/site-bundle', (req, res) => {
     const db = loadDb();
-    res.json(buildPublicSitePayload(db));
+    res.json(buildPublicSitePayload(db, req));
   });
 
   app.get('/api/public/blog', (req, res) => {
@@ -5814,6 +5943,7 @@ async function startServer() {
       phone,
       course_id,
       paid_months,
+      enrollment_type,
       remaining_lessons,
       preferred_start_time,
       preferred_end_time,
@@ -5823,6 +5953,7 @@ async function startServer() {
       phone?: string;
       course_id?: string;
       paid_months?: number | string;
+      enrollment_type?: 'trial' | 'regular' | string;
       remaining_lessons?: string;
       preferred_start_time?: string;
       preferred_end_time?: string;
@@ -5852,12 +5983,18 @@ async function startServer() {
         duplicate: true,
         referenceCode: duplicate.id.toUpperCase(),
         studentName: duplicate.full_name,
+        enrollmentType: duplicate.enrollment_type ?? 'regular',
+        feeAmountEtb: duplicate.fee_amount_etb ?? 0,
       });
       return;
     }
 
+    const cleanEnrollmentType = sanitizeEnrollmentType(enrollment_type);
     const cleanCourseId = course_id && db.courses.some((c) => c.id === course_id) ? course_id : null;
-    const cleanPaidMonths = sanitizePaidMonths(paid_months) ?? 1;
+    const selectedCourse = cleanCourseId ? db.courses.find((c) => c.id === cleanCourseId) : undefined;
+    const cleanPaidMonths = cleanEnrollmentType === 'trial' ? 0 : sanitizePaidMonths(paid_months) ?? 1;
+    const monthlyFeeEtb = selectedCourse?.monthly_fee_etb ?? 1500;
+    const computedFeeEtb = cleanEnrollmentType === 'trial' ? 0 : monthlyFeeEtb * cleanPaidMonths;
     const cleanPrefStart = sanitizeTimeHHMM(preferred_start_time);
     const cleanPrefEnd = sanitizeTimeHHMM(preferred_end_time);
 
@@ -5874,19 +6011,27 @@ async function startServer() {
       source: 'website',
       start_date: new Date().toISOString().slice(0, 10),
       paid_months: cleanPaidMonths,
+      enrollment_type: cleanEnrollmentType,
+      fee_amount_etb: computedFeeEtb,
       remaining_lessons: (remaining_lessons ?? '').trim().slice(0, 500) || null,
       preferred_start_time: cleanPrefStart,
       preferred_end_time: cleanPrefEnd,
       preferred_time_note: (preferred_time_note ?? '').trim().slice(0, 200) || null,
+      website_reply: null,
+      website_replied_at: null,
+      website_replied_by: null,
+      website_trial_link: null,
       created_at: new Date().toISOString(),
     };
 
     db.students.unshift(student);
-    for (const targetRole of ['finance', 'admin', 'owner'] as Role[]) {
+    const typeLabelEn = cleanEnrollmentType === 'trial' ? 'Free Trial Class' : `${computedFeeEtb} ETB`;
+    const typeLabelAm = cleanEnrollmentType === 'trial' ? 'ነጻ የሙከራ ክላስ' : `${computedFeeEtb} ብር`;
+    for (const targetRole of ['finance', 'admin', 'owner', 'operator'] as Role[]) {
       pushNotification(db, {
         target_role: targetRole,
-        title_en: `New Website student registration: ${student.full_name}`,
-        title_am: `ከድረገጽ አዲስ ተማሪ ተመዝግቧል፦ ${student.full_name}`,
+        title_en: `New Website student (${typeLabelEn}): ${student.full_name}`,
+        title_am: `ከድረገጽ አዲስ ተማሪ (${typeLabelAm})፦ ${student.full_name}`,
         link: '/students?status=pending',
       });
     }
@@ -5896,6 +6041,57 @@ async function startServer() {
       ok: true,
       referenceCode: student.id.toUpperCase(),
       studentName: student.full_name,
+      enrollmentType: cleanEnrollmentType,
+      feeAmountEtb: computedFeeEtb,
+    });
+  });
+
+  app.post('/api/public/students/check-status', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`status:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many status check requests. Please try again shortly.' });
+      return;
+    }
+    const { reference_code, phone } = (req.body ?? {}) as {
+      reference_code?: string;
+      phone?: string;
+    };
+    const cleanRef = (reference_code ?? '').trim().toUpperCase();
+    const cleanPhone = (phone ?? '').trim();
+    if (cleanRef.length < 3 || cleanPhone.replace(/\D+/g, '').length < 6) {
+      res.status(400).json({ error: 'Reference code and valid phone number are required.' });
+      return;
+    }
+
+    const db = loadDb();
+    const student = db.students.find(
+      (s) => s.id.toUpperCase() === cleanRef && phonesMatchForStatusLookup(s.phone, cleanPhone)
+    );
+    if (!student) {
+      res.status(404).json({ error: 'No registration matched that reference code and phone number.' });
+      return;
+    }
+
+    const course = student.course_id ? db.courses.find((c) => c.id === student.course_id) : undefined;
+    const publicAppUrl = getServerPublicAppUrl(db, req);
+    res.json({
+      ok: true,
+      publicAppUrl,
+      registration: {
+        referenceCode: student.id.toUpperCase(),
+        studentName: student.full_name,
+        status: student.status,
+        enrollmentType: student.enrollment_type ?? 'regular',
+        feeAmountEtb: student.fee_amount_etb ?? 0,
+        paidMonths: student.paid_months ?? 0,
+        courseTitle: course?.title ?? '',
+        preferredStartTime: student.preferred_start_time ?? null,
+        preferredEndTime: student.preferred_end_time ?? null,
+        websiteReply: student.website_reply ?? null,
+        websiteRepliedAt: student.website_replied_at ?? null,
+        websiteTrialLink: student.website_trial_link ?? null,
+        createdAt: student.created_at,
+      },
     });
   });
 
@@ -5909,26 +6105,111 @@ async function startServer() {
       return;
     }
     const db = loadDb();
+    const courseById = new Map(db.courses.map((c) => [c.id, c]));
     const websiteStudents = db.students
       .filter((s) => s.source === 'website')
-      .slice(0, 100)
+      .slice(0, 150)
       .map((s) => ({
         id: s.id,
         full_name: s.full_name,
         phone: s.phone,
         course_id: s.course_id,
+        course_title: (s.course_id && courseById.get(s.course_id)?.title) || null,
         status: s.status,
+        enrollment_type: s.enrollment_type ?? 'regular',
+        fee_amount_etb: s.fee_amount_etb ?? null,
+        paid_months: s.paid_months ?? null,
+        remaining_lessons: s.remaining_lessons ?? null,
         preferred_start_time: s.preferred_start_time ?? null,
         preferred_end_time: s.preferred_end_time ?? null,
+        preferred_time_note: s.preferred_time_note ?? null,
+        website_reply: s.website_reply ?? null,
+        website_replied_at: s.website_replied_at ?? null,
+        website_trial_link: s.website_trial_link ?? null,
         created_at: s.created_at,
       }));
     res.json({
       centerProfile: db.centerProfile,
+      publicAppUrl: getServerPublicAppUrl(db, req),
       blogPosts: [...(db.blogPosts ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
       mediaItems: [...(db.centerMedia ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
       comments: [...(db.centerComments ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
       websiteStudents,
+      courses: db.courses,
     });
+  });
+
+  app.post('/api/website/students/:id/reply', requireAuth, (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    const user = req.authUser!;
+    if (
+      !perms.manageWebsiteContent(role) &&
+      !perms.approveStudentRegistration(role) &&
+      !perms.registerStudents(role)
+    ) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const st = db.students.find((s) => s.id === req.params.id);
+    if (!st) {
+      res.status(404).json({ error: 'Student not found' });
+      return;
+    }
+    const {
+      website_reply,
+      fee_amount_etb,
+      enrollment_type,
+      website_trial_link,
+      issue_portal_link,
+    } = (req.body ?? {}) as {
+      website_reply?: string | null;
+      fee_amount_etb?: number | string | null;
+      enrollment_type?: 'trial' | 'regular' | string;
+      website_trial_link?: string | null;
+      issue_portal_link?: boolean;
+    };
+
+    if (enrollment_type !== undefined) {
+      st.enrollment_type = sanitizeEnrollmentType(enrollment_type);
+    }
+    if (fee_amount_etb !== undefined) {
+      st.fee_amount_etb = fee_amount_etb === null || fee_amount_etb === '' ? null : sanitizeFeeAmountEtb(fee_amount_etb);
+    }
+    if (website_reply !== undefined) {
+      st.website_reply = String(website_reply ?? '').trim().slice(0, 1000) || null;
+    }
+    const publicAppUrl = getServerPublicAppUrl(db, req);
+    if (website_trial_link !== undefined) {
+      const sanitizedLink = sanitizePublicHttpUrl(website_trial_link, 500);
+      st.website_trial_link = sanitizedLink
+        ? sanitizedLink.startsWith('/')
+          ? sanitizedLink
+          : buildPublicPortalUrl(sanitizedLink, { serverPublicUrl: publicAppUrl })
+        : null;
+    }
+
+    let issuedLoginPath: string | null = null;
+    let issuedLoginUrl: string | null = null;
+    if (issue_portal_link === true) {
+      if (!perms.issueStudentLoginLink(role)) {
+        res.status(403).json({ error: 'Your role cannot issue student portal login links' });
+        return;
+      }
+      const issued = ensureStudentAccountAndIssueLoginLink(db, st, user.id);
+      if (!issued.ok) {
+        res.status(400).json({ error: issued.error });
+        return;
+      }
+      issuedLoginPath = issued.loginPath;
+      issuedLoginUrl = buildPublicPortalUrl(issued.loginPath, { serverPublicUrl: publicAppUrl });
+      st.website_trial_link = issued.loginPath;
+    }
+
+    st.website_replied_at = new Date().toISOString();
+    st.website_replied_by = user.id;
+    saveDb();
+    res.json({ student: st, issuedLoginPath, issuedLoginUrl, publicAppUrl });
   });
 
   app.put('/api/website/profile', requireAuth, (req: AuthedRequest, res) => {
@@ -5939,6 +6220,11 @@ async function startServer() {
     }
     const db = loadDb();
     const body = (req.body ?? {}) as Partial<CenterProfile>;
+    const rawPortalUrl = sanitizePublicHttpUrl(
+      body.portal_base_url ?? db.centerProfile.portal_base_url ?? '',
+      240
+    );
+    const cleanPortalUrl = rawPortalUrl && !rawPortalUrl.startsWith('/') ? toPublicOrigin(rawPortalUrl) : '';
     db.centerProfile = {
       name_en: String(body.name_en ?? db.centerProfile.name_en).trim().slice(0, 140) || db.centerProfile.name_en,
       name_am: String(body.name_am ?? db.centerProfile.name_am).trim().slice(0, 140) || db.centerProfile.name_am,
@@ -5951,12 +6237,13 @@ async function startServer() {
       address_en: String(body.address_en ?? db.centerProfile.address_en).trim().slice(0, 200),
       address_am: String(body.address_am ?? db.centerProfile.address_am).trim().slice(0, 200),
       website_url: sanitizePublicHttpUrl(body.website_url ?? db.centerProfile.website_url, 240),
+      portal_base_url: cleanPortalUrl,
       telegram_url: sanitizePublicHttpUrl(body.telegram_url ?? db.centerProfile.telegram_url, 240),
       youtube_url: sanitizePublicHttpUrl(body.youtube_url ?? db.centerProfile.youtube_url, 240),
       updated_at: new Date().toISOString(),
     };
     saveDb();
-    res.json({ centerProfile: db.centerProfile });
+    res.json({ centerProfile: db.centerProfile, publicAppUrl: getServerPublicAppUrl(db, req) });
   });
 
   app.post('/api/website/blog', requireAuth, (req: AuthedRequest, res) => {
@@ -6443,12 +6730,102 @@ async function startServer() {
   const port = Number(process.env.PORT || 3000);
   const httpServer = http.createServer(app);
 
+  // Always serve a self-destroying Service Worker (in both dev and production) so any
+  // previously installed Workbox SW updates cleanly, purges all caches, and unregisters itself.
+  app.get('/sw.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.send(`
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      } catch {}
+      try {
+        await self.registration.unregister();
+      } catch {}
+      try {
+        const clients = await self.clients.matchAll({ type: 'window' });
+        for (const client of clients) {
+          if ('navigate' in client) {
+            client.navigate(client.url).catch(() => {});
+          }
+        }
+      } catch {}
+    })()
+  );
+});
+`);
+  });
+
   // Vite dev middleware or static dist
   if (process.env.NODE_ENV === 'production') {
-    const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distPath = [
+      path.resolve(process.cwd(), 'dist'),
+      path.resolve(import.meta.dirname, 'dist'),
+    ].find((p) => fs.existsSync(p)) ?? path.resolve(process.cwd(), 'dist');
+    const publicPath = [
+      path.resolve(process.cwd(), 'public'),
+      path.resolve(import.meta.dirname, 'public'),
+    ].find((p) => fs.existsSync(p));
+
+    app.get('/favicon.ico', (_req, res) => {
+      const candidates = [
+        path.join(distPath, 'favicon.ico'),
+        publicPath ? path.join(publicPath, 'favicon.ico') : '',
+        path.join(distPath, 'pwa-192x192.png'),
+        publicPath ? path.join(publicPath, 'pwa-192x192.png') : '',
+      ].filter(Boolean);
+      const hit = candidates.find((p) => fs.existsSync(p));
+      if (hit) {
+        res.sendFile(hit);
+        return;
+      }
+      res.status(204).end();
+    });
+
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          }
+        },
+      })
+    );
+
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found' });
+        return;
+      }
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|png|jpg|jpeg|gif|webp|svg|ico|wasm|json|webmanifest|woff2?)$/i.test(req.path)
+      ) {
+        res.status(404).end();
+        return;
+      }
+      const indexHtmlPath = path.join(distPath, 'index.html');
+      if (!fs.existsSync(indexHtmlPath)) {
+        res.status(503).send('Application build (dist/index.html) is not available yet. Run npm run build.');
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(indexHtmlPath);
     });
   } else {
     const vite = await createViteServer({
@@ -6514,7 +6891,15 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
         const htmlPath = path.resolve(process.cwd(), 'index.html');
         const template = fs.readFileSync(htmlPath, 'utf-8');
         const html = await vite.transformIndexHtml(req.originalUrl, template);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+            Expires: '0',
+          })
+          .end(html);
       } catch (e) {
         next(e);
       }

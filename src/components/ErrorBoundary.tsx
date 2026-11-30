@@ -25,6 +25,38 @@ export class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error): void {
     console.error('Application ErrorBoundary caught:', error);
+    const msg = error?.message || '';
+    const isStale =
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed') ||
+      msg.includes('Loading chunk') ||
+      msg.includes("Cannot read properties of undefined (reading 'admin')") ||
+      msg.includes("Cannot read properties of undefined (reading 'student')");
+    if (isStale && typeof window !== 'undefined') {
+      try {
+        if (!window.sessionStorage.getItem('alfewz_eb_heal')) {
+          window.sessionStorage.setItem('alfewz_eb_heal', '1');
+          const tasks: Promise<unknown>[] = [];
+          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+            tasks.push(
+              navigator.serviceWorker
+                .getRegistrations()
+                .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+            );
+          }
+          if ('caches' in window && caches.keys) {
+            tasks.push(
+              caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            );
+          }
+          void Promise.all(tasks).finally(() => {
+            window.location.reload();
+          });
+        }
+      } catch {
+        // ignore storage/cleanup error
+      }
+    }
   }
 
   render() {
@@ -52,7 +84,23 @@ export class ErrorBoundary extends React.Component<
               {friendly}
             </p>
             <Button
-              onClick={() => {
+              onClick={async () => {
+                try {
+                  window.sessionStorage.removeItem('alfewz_eb_heal');
+                  window.sessionStorage.removeItem('alfewz_cache_heal');
+                  window.sessionStorage.removeItem('alfewz_sw_reloaded');
+                  window.sessionStorage.removeItem('alfewz_sw_killed');
+                  if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(regs.map((r) => r.unregister()));
+                  }
+                  if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map((k) => caches.delete(k)));
+                  }
+                } catch {
+                  // ignore cleanup errors
+                }
                 this.setState({ hasError: false, message: '' });
                 window.location.reload();
               }}

@@ -12,23 +12,11 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
-  initializeFirestore,
-  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-let db: Firestore;
-try {
-  db = initializeFirestore(
-    app,
-    { experimentalForceLongPolling: true },
-    firebaseConfig.firestoreDatabaseId
-  );
-} catch {
-  db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-}
-export { db };
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 export enum OperationType {

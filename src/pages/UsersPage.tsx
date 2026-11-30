@@ -17,6 +17,7 @@ import {
 } from '../components/ui.tsx';
 import { apiFetch, useAppData, useToast } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
+import { buildPublicPortalUrl, resolvePublicPortalOrigin } from '../shared/publicUrl.ts';
 import { ROLE_TABS, ROLES, isValidRole, perms } from '../shared/roles.ts';
 import type { PublicUser, Role, Student } from '../shared/types.ts';
 
@@ -174,12 +175,21 @@ export function UsersPage() {
   async function handleCopyUserLoginLink(userId: string, fullName: string, targetRole?: Role) {
     setLinkBusyId(userId);
     try {
-      const res = await apiFetch<{ loginPath: string }>(`/api/users/${userId}/login-link`, {
+      const res = await apiFetch<{
+        loginPath: string;
+        loginUrl?: string;
+        publicAppUrl?: string;
+      }>(`/api/users/${userId}/login-link`, {
         method: 'POST',
         role: activeRole,
         body: JSON.stringify(targetRole ? { role: targetRole } : {}),
       });
-      const fullUrl = `${window.location.origin}${res.loginPath}`;
+      const fullUrl =
+        res.loginUrl ||
+        buildPublicPortalUrl(res.loginPath, {
+          serverPublicUrl: res.publicAppUrl || appData?.publicAppUrl,
+          currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+        });
       try {
         if (navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(fullUrl);
@@ -238,7 +248,7 @@ export function UsersPage() {
 
   const visible = roleFilter ? users.filter((u) => u.roles.includes(roleFilter as Role)) : users;
 
-  const previewTabs = Array.from(new Set(form.roles.flatMap((r) => ROLE_TABS[r])));
+  const previewTabs = Array.from(new Set((form?.roles ?? []).flatMap((r) => ROLE_TABS?.[r] ?? [])));
 
   return (
     <div>
@@ -482,51 +492,58 @@ export function UsersPage() {
         onClose={() => setCreatedCreds(null)}
         title={t('accountCreated')}
       >
-        {createdCreds && (
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">{t('shareCredentials')}</p>
-            <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs">
-              <div>
-                <span className="text-muted-foreground">{t('loginPage')}: </span>
-                <span>{`${window.location.origin}/login/${createdCreds.role}`}</span>
+        {createdCreds && (() => {
+          const publicOrigin = resolvePublicPortalOrigin({
+            serverPublicUrl: appData?.publicAppUrl,
+            currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+          });
+          const loginPageUrl = `${publicOrigin}/login/${createdCreds.role}`;
+          return (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">{t('shareCredentials')}</p>
+              <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs">
+                <div>
+                  <span className="text-muted-foreground">{t('loginPage')}: </span>
+                  <span className="break-all">{loginPageUrl}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">{t('email')}: </span>
+                  <span>{createdCreds.email}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">{t('password')}: </span>
+                  <span>{createdCreds.password}</span>
+                </div>
               </div>
-              <div>
-                <span className="text-muted-foreground">{t('email')}: </span>
-                <span>{createdCreds.email}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">{t('password')}: </span>
-                <span>{createdCreds.password}</span>
-              </div>
-            </div>
-            <div className="flex flex-wrap justify-end gap-2">
-              {canIssueLink && (
+              <div className="flex flex-wrap justify-end gap-2">
+                {canIssueLink && (
+                  <Button
+                    variant="secondary"
+                    disabled={linkBusyId === createdCreds.userId}
+                    onClick={() =>
+                      handleCopyUserLoginLink(createdCreds.userId, createdCreds.fullName, createdCreds.role)
+                    }
+                  >
+                    <Link2 className="size-4" />
+                    {t('copyLoginLink')}
+                  </Button>
+                )}
                 <Button
-                  variant="secondary"
-                  disabled={linkBusyId === createdCreds.userId}
-                  onClick={() =>
-                    handleCopyUserLoginLink(createdCreds.userId, createdCreds.fullName, createdCreds.role)
-                  }
+                  variant="outline"
+                  onClick={() => {
+                    const text = `${loginPageUrl}\nEmail: ${createdCreds.email}\nPassword: ${createdCreds.password}`;
+                    navigator.clipboard?.writeText(text);
+                    toast.success(t('copied'));
+                  }}
                 >
-                  <Link2 className="size-4" />
-                  {t('copyLoginLink')}
+                  <Copy className="size-4" />
+                  {t('copy')}
                 </Button>
-              )}
-              <Button
-                variant="outline"
-                onClick={() => {
-                  const text = `${window.location.origin}/login/${createdCreds.role}\nEmail: ${createdCreds.email}\nPassword: ${createdCreds.password}`;
-                  navigator.clipboard?.writeText(text);
-                  toast.success(t('copied'));
-                }}
-              >
-                <Copy className="size-4" />
-                {t('copy')}
-              </Button>
-              <Button onClick={() => setCreatedCreds(null)}>{t('done')}</Button>
+                <Button onClick={() => setCreatedCreds(null)}>{t('done')}</Button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
 
       <Modal
@@ -536,7 +553,7 @@ export function UsersPage() {
         maxWidth="max-w-lg"
       >
         {detailUser && (() => {
-          const allowedTabs = Array.from(new Set(detailUser.roles.flatMap((r) => ROLE_TABS[r])));
+          const allowedTabs = Array.from(new Set((detailUser?.roles ?? []).flatMap((r) => ROLE_TABS?.[r] ?? [])));
           const linkedStudent = detailUser.student_id
             ? students.find((s) => s.id === detailUser.student_id)
             : null;
@@ -654,6 +671,7 @@ export function UsersPage() {
               onFocus={(e) => e.currentTarget.select()}
               className="font-mono text-xs"
             />
+            <p className="text-xs text-muted-foreground">{t('studentLinkPublicHint')}</p>
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"

@@ -497,7 +497,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       const uid = sanitizeId(user.uid);
       const pubPath = `users/${uid}`;
       const privPath = `users/${uid}/private/info`;
-      const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'Student', 120);
+      const displayName =
+        clampStr(user.displayName || user.email?.split('@')[0] || 'Student', 120) || 'Student';
 
       try {
         const pubRef = doc(db, 'users', uid);
@@ -528,7 +529,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         const privRef = doc(db, 'users', uid, 'private', 'info');
         await setDoc(privRef, {
           uid,
-          email: clampStr(user.email || `${uid}@users.local`, 180),
+          email: clampStr(user.email || `${uid}@users.local`, 180) || `${uid}@users.local`,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {

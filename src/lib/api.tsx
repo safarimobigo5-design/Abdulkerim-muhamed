@@ -64,6 +64,13 @@ export class ApiError extends Error {
   }
 }
 
+const API_BASE = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return API_BASE ? `${API_BASE}${path.startsWith('/') ? path : `/${path}`}` : path;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { role?: Role } = {}
@@ -76,20 +83,36 @@ export async function apiFetch<T>(
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (options.role) headers.set('x-active-role', options.role);
 
-  const res = await fetch(path, { ...options, headers });
-  const data = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    allowedRoles?: Role[];
-  };
+  const res = await fetch(resolveApiUrl(path), { ...options, headers });
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text();
+  let data: { error?: string; allowedRoles?: Role[] } = {};
+  let parsedJson = false;
+  if (rawText.trim()) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object') {
+        data = parsed as { error?: string; allowedRoles?: Role[] };
+        parsedJson = true;
+      }
+    } catch {
+      parsedJson = false;
+    }
+  }
+
   if (!res.ok) {
     if (res.status === 401 && path.startsWith('/api/bootstrap')) {
       setStoredToken(null);
     }
     throw new ApiError(
-      data.error || `Request failed (${res.status})`,
+      data.error || (!parsedJson && contentType.includes('text/html') ? 'API_UNAVAILABLE' : `Request failed (${res.status})`),
       res.status,
       Array.isArray(data.allowedRoles) ? data.allowedRoles : undefined
     );
+  }
+
+  if (!parsedJson || contentType.includes('text/html')) {
+    throw new ApiError('API_UNAVAILABLE', res.status || 502);
   }
   return data as T;
 }
@@ -162,6 +185,7 @@ export interface BootstrapData {
   ustazSlots?: UstazSlot[];
   notifications: NotificationItem[];
   counts: Record<string, number>;
+  publicAppUrl?: string;
   liveStream?: LiveStreamConfig;
   liveHostActive?: boolean;
   liveHostMode?: 'camera' | 'screen' | 'audio';
@@ -196,13 +220,13 @@ export function AppDataProvider({
 
   const checkNewIncomingAlerts = useCallback(
     (res: BootstrapData) => {
-      const nextUnread = res.counts.unread ?? 0;
-      const nextMessages = res.counts.messages ?? 0;
+      const nextUnread = res.counts?.unread ?? 0;
+      const nextMessages = res.counts?.messages ?? 0;
       const prev = prevCountsRef.current;
       if (prev && prev.role === role) {
         if (nextUnread > prev.unread || nextMessages > prev.messages) {
           const { lang: curLang, t: curT, toast: curToast } = uiRef.current;
-          const newest = res.notifications.find((n) => !n.is_read);
+          const newest = (res.notifications ?? []).find((n) => !n.is_read);
           const msg = newest
             ? curLang === 'en'
               ? newest.title_en
@@ -231,8 +255,21 @@ export function AppDataProvider({
         }
       }
       const res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
-      checkNewIncomingAlerts(res);
-      setData(res);
+      if (!res || !res.user || !Array.isArray(res.notifications)) {
+        throw new Error('API_UNAVAILABLE');
+      }
+      const normalized: BootstrapData = {
+        ...res,
+        people: Array.isArray(res.people) ? res.people : [],
+        groups: Array.isArray(res.groups) ? res.groups : [],
+        courses: Array.isArray(res.courses) ? res.courses : [],
+        leaveReasons: Array.isArray(res.leaveReasons) ? res.leaveReasons : [],
+        ustazSlots: Array.isArray(res.ustazSlots) ? res.ustazSlots : [],
+        notifications: res.notifications,
+        counts: res.counts && typeof res.counts === 'object' ? res.counts : {},
+      };
+      checkNewIncomingAlerts(normalized);
+      setData(normalized);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -254,8 +291,19 @@ export function AppDataProvider({
       if (!getStoredToken()) return;
       apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role })
         .then((res) => {
-          checkNewIncomingAlerts(res);
-          setData(res);
+          if (!res || !res.user || !Array.isArray(res.notifications)) return;
+          const normalized: BootstrapData = {
+            ...res,
+            people: Array.isArray(res.people) ? res.people : [],
+            groups: Array.isArray(res.groups) ? res.groups : [],
+            courses: Array.isArray(res.courses) ? res.courses : [],
+            leaveReasons: Array.isArray(res.leaveReasons) ? res.leaveReasons : [],
+            ustazSlots: Array.isArray(res.ustazSlots) ? res.ustazSlots : [],
+            notifications: res.notifications,
+            counts: res.counts && typeof res.counts === 'object' ? res.counts : {},
+          };
+          checkNewIncomingAlerts(normalized);
+          setData(normalized);
         })
         .catch(() => {
           // ignore transient poll failure
@@ -267,7 +315,7 @@ export function AppDataProvider({
   const nameOf = useCallback(
     (id?: string | null) => {
       if (!id || !data) return '—';
-      const person = data.people.find((p) => p.id === id);
+      const person = (data.people ?? []).find((p) => p.id === id);
       return person?.full_name || person?.email || '—';
     },
     [data]
@@ -294,5 +342,6 @@ export function formatDate(iso?: string | null): string {
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
   return `${d.toISOString().slice(0, 10)} ${d.toTimeString().slice(0, 5)}`;
 }

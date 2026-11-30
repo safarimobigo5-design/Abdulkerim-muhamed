@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
-  BookOpen,
+  Banknote,
   Calendar,
   ExternalLink,
   Mail,
@@ -10,23 +10,30 @@ import {
   Phone,
   Play,
   Radio,
+  Search,
   Send,
-  ShieldCheck,
+  Sparkles,
   Star,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
 import { PublicRegisterForm } from '../components/PublicRegisterForm.tsx';
+import { PublicRegistrationLookup } from '../components/PublicRegistrationLookup.tsx';
 import { PWAInstallButton } from '../components/PWAControls.tsx';
-import { Button, Field, Input, LanguageSwitch, Modal, ROLE_ICONS, Select, Textarea } from '../components/ui.tsx';
+import { Button, Field, Input, LanguageSwitch, Modal, Select, Textarea } from '../components/ui.tsx';
+import { apiFetch } from '../lib/api.tsx';
 import { extractVideoEmbedInfo, resolveCenterImage } from '../lib/centerAssets.ts';
 import { useI18n } from '../lib/i18n.tsx';
 import type { BlogPost, CenterMediaItem, PublicSiteBundle } from '../shared/types.ts';
 
 export function HomePage() {
-  const { t, roleLabel, lang } = useI18n();
-  const StudentIcon = ROLE_ICONS.student;
+  const { t, lang } = useI18n();
+  const [regTab, setRegTab] = useState<'register' | 'status'>('register');
+  const [lookupSeed, setLookupSeed] = useState<{ code: string; phone: string }>({
+    code: '',
+    phone: '',
+  });
 
   const [bundle, setBundle] = useState<PublicSiteBundle | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'photo' | 'video'>('all');
@@ -45,10 +52,11 @@ export function HomePage() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/site-bundle')
-      .then((r) => r.json())
-      .then((d: PublicSiteBundle) => {
-        if (active) setBundle(d);
+    apiFetch<PublicSiteBundle>('/api/public/site-bundle')
+      .then((d) => {
+        if (active && d && Array.isArray(d.blogPosts)) {
+          setBundle(d);
+        }
       })
       .catch(() => {});
     return () => {
@@ -65,9 +73,8 @@ export function HomePage() {
     }
     setCmtBusy(true);
     try {
-      const res = await fetch('/api/public/comments', {
+      const json = await apiFetch<{ ok?: boolean; error?: string }>('/api/public/comments', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           author_name: cmtName.trim(),
           author_role_label: cmtRole.trim(),
@@ -75,9 +82,8 @@ export function HomePage() {
           message: cmtMessage.trim(),
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error || `HTTP ${res.status}`);
+      if (!json.ok) {
+        throw new Error(json.error || 'Comment submission failed');
       }
       setCmtSubmitted(true);
       setCmtName('');
@@ -151,17 +157,17 @@ export function HomePage() {
             </a>
           </nav>
 
-          {/* Zone 3: Language / Install / Single Primary CTA */}
+          {/* Zone 3: Language / Install / Primary Registration CTA */}
           <div className="flex shrink-0 items-center gap-3">
             <PWAInstallButton tone="dark" compact />
             <LanguageSwitch tone="dark" />
-            <Link
-              to="/login/student"
+            <a
+              href="#register"
               className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gold px-4 text-xs font-semibold text-gold-foreground shadow-soft transition-opacity hover:opacity-95"
             >
-              {t('navPortalSignIn')}
+              {t('trialHeroCta')}
               <ArrowRight className="size-3.5" />
-            </Link>
+            </a>
           </div>
         </div>
 
@@ -210,53 +216,71 @@ export function HomePage() {
           <PublicLivePlayer compact hideWhenOffline />
         </section>
 
-        {/* Student & Staff Portal Entry Strip */}
-        <section id="about" className="grid gap-5 md:grid-cols-[1.3fr_0.9fr]">
-          <Link
-            to="/login/student"
-            className="group flex items-center gap-5 rounded-2xl border border-primary/25 bg-card p-6 shadow-soft transition-colors hover:border-primary/50"
-          >
-            <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
-              <StudentIcon className="size-7" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-display text-xl font-semibold text-foreground">
-                {roleLabel('student')}
+        {/* Free Trial Class & Monthly Tuition in Birr */}
+        <section id="about" className="grid gap-5 md:grid-cols-[1.15fr_0.95fr]">
+          <div className="flex flex-col justify-between rounded-2xl border border-primary/25 bg-card p-6 shadow-soft">
+            <div className="flex items-start gap-4">
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+                <Sparkles className="size-6" />
               </span>
-              <span className="mt-1 block text-sm text-muted-foreground">
-                {t('adminIssuedAccountNote')}
-              </span>
-            </span>
-            <span className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground">
-              {t('signIn')}
-              <ArrowRight className="size-4" />
-            </span>
-          </Link>
+              <div className="min-w-0 flex-1">
+                <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary">
+                  {t('trialClassLabel')}
+                </span>
+                <h2 className="mt-2 font-display text-xl font-semibold text-foreground">
+                  {t('trialHeroTitle')}
+                </h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {t('trialHeroSub')}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <p className="text-xs text-muted-foreground">{t('portalByLinkOnlyNote')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="#register"
+                  onClick={() => setRegTab('register')}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-soft hover:opacity-95"
+                >
+                  {t('trialHeroCta')}
+                  <ArrowRight className="size-3.5" />
+                </a>
+                <a
+                  href="#register"
+                  onClick={() => setRegTab('status')}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted"
+                >
+                  <Search className="size-3.5 text-primary" />
+                  {t('checkRegStatusTab')}
+                </a>
+              </div>
+            </div>
+          </div>
 
           <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft">
             <div>
-              <p className="font-display text-lg font-semibold text-foreground">
-                {t('studyHome')} · سفينة النجاة
+              <p className="flex items-center gap-2 font-display text-lg font-semibold text-foreground">
+                <Banknote className="size-5 text-primary" />
+                {t('monthlyTuitionLabel')} ({t('etbCurrency')})
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {t('studyHeroSub')}
-              </p>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Link
-                to="/login/student"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-secondary px-3.5 text-xs font-semibold text-foreground hover:bg-secondary/80"
-              >
-                <BookOpen className="size-3.5 text-primary" />
-                {t('startSrsQuiz')}
-              </Link>
-              <Link
-                to="/login/admin"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                <ShieldCheck className="size-3.5" />
-                {t('adminSignIn')}
-              </Link>
+              <div className="mt-3 space-y-2">
+                {(bundle?.courses ?? []).slice(0, 4).map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background px-3.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-foreground">{c.title}</p>
+                      <p className="text-[11px] text-muted-foreground">{c.level}</p>
+                    </div>
+                    <span className="shrink-0 font-mono font-bold text-primary">
+                      {(c.monthly_fee_etb ?? 1500).toLocaleString()} {t('etbCurrency')}/{t('monthsUnit')}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </section>
@@ -346,7 +370,7 @@ export function HomePage() {
                     <div className="p-4">
                       <p className="text-[11px] font-medium text-muted-foreground">
                         {item.type === 'video' ? t('allVideos') : t('allPhotos')} ·{' '}
-                        <span className="tabular-nums">{item.created_at.slice(0, 10)}</span>
+                        <span className="tabular-nums">{(item.created_at ?? '').slice(0, 10)}</span>
                       </p>
                       <h3 className="mt-1 font-display text-base font-semibold text-foreground">
                         {title}
@@ -391,7 +415,7 @@ export function HomePage() {
                         {post.category} ·{' '}
                         <span className="inline-flex items-center gap-1 tabular-nums">
                           <Calendar className="size-3" />
-                          {post.published_at.slice(0, 10)}
+                          {(post.published_at ?? '').slice(0, 10)}
                         </span>
                       </p>
                       <h3 className="mt-2 font-display text-xl font-semibold leading-snug text-foreground">
@@ -437,7 +461,7 @@ export function HomePage() {
                 >
                   <div>
                     <div className="flex items-center gap-1 text-gold">
-                      {Array.from({ length: c.rating }).map((_, i) => (
+                      {Array.from({ length: Math.max(0, Math.min(5, Number(c.rating) || 0)) }).map((_, i) => (
                         <Star key={i} className="size-3.5 fill-current" />
                       ))}
                     </div>
@@ -522,7 +546,7 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* Online Student Registration Connected to Finance & Admin */}
+        {/* Online Student Registration, Trial Class & Reply Lookup */}
         <section
           id="register"
           className="grid items-start gap-8 rounded-3xl border border-border bg-card p-6 shadow-soft md:p-8 lg:grid-cols-[0.85fr_1.15fr]"
@@ -537,9 +561,52 @@ export function HomePage() {
               {t('publicRegTitle')}
             </h2>
             <p className="text-sm leading-relaxed text-muted-foreground">{t('publicRegSub')}</p>
+            <p className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+              {t('portalByLinkOnlyNote')}
+            </p>
           </div>
 
-          <PublicRegisterForm courses={bundle?.courses ?? []} />
+          <div className="space-y-5">
+            <div className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-muted/40 p-1">
+              <button
+                type="button"
+                onClick={() => setRegTab('register')}
+                className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  regTab === 'register'
+                    ? 'bg-primary text-primary-foreground shadow-soft'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t('newRegTab')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegTab('status')}
+                className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  regTab === 'status'
+                    ? 'bg-primary text-primary-foreground shadow-soft'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t('checkRegStatusTab')}
+              </button>
+            </div>
+
+            {regTab === 'register' ? (
+              <PublicRegisterForm
+                courses={bundle?.courses ?? []}
+                onSwitchToCheckStatus={(code, phone) => {
+                  setLookupSeed({ code, phone });
+                  setRegTab('status');
+                }}
+              />
+            ) : (
+              <PublicRegistrationLookup
+                initialCode={lookupSeed.code}
+                initialPhone={lookupSeed.phone}
+              />
+            )}
+          </div>
         </section>
       </main>
 
@@ -585,12 +652,20 @@ export function HomePage() {
             <Link to="/live" className="hover:text-foreground hover:underline">
               {t('liveStream')}
             </Link>
-            <Link to="/login/admin" className="hover:text-foreground hover:underline">
-              {t('adminSignIn')}
-            </Link>
-            <Link to="/setup" className="hover:text-foreground hover:underline">
-              {t('firstSetup')}
-            </Link>
+            <a
+              href="#register"
+              onClick={() => setRegTab('register')}
+              className="hover:text-foreground hover:underline"
+            >
+              {t('trialHeroCta')}
+            </a>
+            <a
+              href="#register"
+              onClick={() => setRegTab('status')}
+              className="hover:text-foreground hover:underline"
+            >
+              {t('checkRegStatusTab')}
+            </a>
           </div>
         </div>
       </footer>
@@ -610,7 +685,7 @@ export function HomePage() {
               className="aspect-[16/9] w-full rounded-xl object-cover"
             />
             <p className="text-xs font-medium text-muted-foreground">
-              {activePost.category} · {activePost.published_at.slice(0, 10)} · {activePost.author_name}
+              {activePost.category} · {(activePost.published_at ?? '').slice(0, 10)} · {activePost.author_name}
             </p>
             <div className="space-y-3 whitespace-pre-line text-sm leading-relaxed text-foreground">
               {lang === 'am' ? activePost.body_am || activePost.body_en : activePost.body_en || activePost.body_am}

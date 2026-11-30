@@ -92,19 +92,19 @@ export function DashboardPage() {
         .catch(() => {});
     } else if (role === 'supervisor' || role === 'admin' || role === 'finance' || role === 'owner') {
       apiFetch<{ students: Student[] }>('/api/students', { role })
-        .then((res) => setOverviewStudents(res.students))
+        .then((res) => setOverviewStudents(Array.isArray(res?.students) ? res.students : []))
         .catch(() => {});
     }
   }, [role, data]);
 
   if (!isValidRole(role) || !data) return null;
 
-  const { user, counts, notifications } = data;
+  const { user, counts = {}, notifications = [] } = data;
 
   return (
     <div>
       <PageHeader
-        title={t('welcome', { name: user.full_name || user.email })}
+        title={t('welcome', { name: user?.full_name || user?.email || '' })}
         sub={t('youAreIn', { role: roleLabel(role) })}
       />
 
@@ -295,7 +295,7 @@ export function DashboardPage() {
                 </thead>
                 <tbody className="divide-y divide-border/70">
                   {overviewStudents.slice(0, 8).map((st) => {
-                    const grp = data.groups.find((g) => g.id === st.group_id);
+                    const grp = (data.groups ?? []).find((g) => g.id === st.group_id);
                     return (
                       <tr key={st.id} className="hover:bg-muted/30">
                         <td className="py-2.5 pr-3">
@@ -413,7 +413,7 @@ export function DashboardPage() {
           <p className="mb-3 text-xs text-muted-foreground">{t('platformPortalsSub')}</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {ROLES.map((portalRole) => {
-              const Icon = ROLE_ICONS[portalRole];
+              const Icon = ROLE_ICONS?.[portalRole] ?? GraduationCap;
               return (
                 <Link
                   key={portalRole}
@@ -436,12 +436,12 @@ export function DashboardPage() {
 
       <h2 className="mb-3 mt-10 text-lg font-semibold text-foreground">{t('quickLinks')}</h2>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {ROLE_TABS[role]
+        {(ROLE_TABS?.[role] ?? [])
           .filter((tab) => tab !== 'dashboard')
           .map((tab) => (
             <Link
               key={tab}
-              to={`/app/${role}/${TAB_PATH[tab]}`}
+              to={`/app/${role}/${TAB_PATH?.[tab] ?? ''}`}
               className="rounded-xl border border-border bg-card p-4 font-medium text-foreground shadow-soft transition-all hover:-translate-y-0.5 hover:border-primary/40"
             >
               {t(tab)}

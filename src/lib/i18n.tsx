@@ -1099,6 +1099,92 @@ const DICT: Record<string, [string, string]> = {
   ],
   switchPortalRole: ['Portal role', 'የመግቢያ ሚና'],
   signInAsRole: ['Open {role} portal', 'ወደ {role} መግቢያ ሂድ'],
+  apiUnavailableError: [
+    'Backend API server is not reachable here. If deployed to static hosting, run the Node backend (npm start) or set VITE_API_BASE_URL.',
+    'የባክኤንድ (Backend) ሰርቨሩ እዚህ አልተገናኘም። በAletcloud ላይ በNode ሰርቨር (npm start / node server.ts) መነሳቱን ወይም የAPI አድራሻው መገናኘቱን ያረጋግጡ።',
+  ],
+  etbCurrency: ['ETB', 'ብር'],
+  freeLabel: ['Free', 'ነጻ'],
+  monthlyFeeEtb: ['Monthly Fee (ETB)', 'ወርሃዊ ክፍያ (በብር)'],
+  monthlyTuitionLabel: ['Monthly tuition', 'ወርሃዊ ክፍያ'],
+  totalFeeEtb: ['Total Fee (ETB)', 'ጠቅላላ ክፍያ (በብር)'],
+  enrollmentTypeLabel: ['Class Option', 'የክላስ ምርጫ'],
+  trialClassLabel: ['Free Trial Class (0 ETB)', 'ነጻ የሙከራ ክላስ (0 ብር)'],
+  trialClassShort: ['Trial Class', 'የሙከራ ክላስ'],
+  trialClassDesc: [
+    'Try a live introductory session with an Ustaz before paying tuition.',
+    'ክፍያ ከመፈጸምዎ በፊት ከኡስታዝ ጋር የሙከራ ክላስ በነጻ ይውሰዱ።',
+  ],
+  regularClassLabel: ['Regular Paid Plan (ETB)', 'መደበኛ ክላስ (በብር)'],
+  regularClassShort: ['Regular Plan', 'መደበኛ ክላስ'],
+  regularClassDesc: [
+    'Start your monthly Quran or Kitab program right away.',
+    'መደበኛ ወርሃዊ የቁርአን ወይም የኪታብ ትምህርትዎን ይጀምሩ።',
+  ],
+  feeAmountEtbLabel: ['Fee Amount (ETB)', 'የብር መጠን (ETB)'],
+  estimatedTotalEtb: ['Estimated Tuition', 'የሚከፈለው የብር መጠን'],
+  trialHeroTitle: ['Free Trial Class & Monthly Tuition in Birr', 'ነጻ የሙከራ ክላስ እና ወርሃዊ ክፍያ በብር'],
+  trialHeroSub: [
+    'Start with a free trial session or enroll directly in our regular monthly classes. After registering, your personal portal and class link are delivered by our team.',
+    'መጀመሪያ ነጻ የሙከራ ክላስ ይውሰዱ ወይም በመደበኛ ወርሃዊ ክፍያ ይመዝገቡ። ከተመዘገቡ በኋላ የራስዎ መግቢያ እና የትምህርት ሊንክ በቀጥታ ይላክልዎታል።',
+  ],
+  trialHeroCta: ['Book Trial / Register', 'የሙከራ ክላስ ይመዝገቡ'],
+  portalByLinkOnlyNote: [
+    'Private Student & Ustaz Portal Access: Links are sent directly after registration.',
+    'የተማሪዎችና የመምህራን መግቢያ የሚሰራው ከምዝገባ በኋላ በሚላክ ሊንክ ብቻ ነው።',
+  ],
+  newRegTab: ['New Registration / Trial', 'አዲስ ምዝገባ / የሙከራ ክላስ'],
+  checkRegStatusTab: ['Check Reply & Link', 'ምላሽ እና ሊንክ ይመልከቱ'],
+  checkStatusSub: [
+    'Enter your Registration Code (e.g. ST-...) and phone number to read the center reply and open your class or portal link.',
+    'ከምዝገባ በኋላ የተሰጠዎትን የምዝገባ ኮድ (ST-...) እና ስልክ ቁጥርዎን በማስገባት የማዕከሉን ምላሽና የመግቢያ ሊንክዎን ይመልከቱ።',
+  ],
+  regRefCodeLabel: ['Registration Code', 'የምዝገባ ኮድ'],
+  checkStatusBtn: ['Check Status & Reply', 'ምላሹን አሳይ'],
+  statusCheckNotFound: [
+    'No registration matched that code and phone number.',
+    'በዚህ ኮድ እና ስልክ ቁጥር የተመዘገበ ተማሪ አልተገኘም።',
+  ],
+  centerReplyTitle: ['Message & Link from Center', 'ከማዕከሉ የተላከ ምላሽ እና ሊንክ'],
+  noReplyYetNotice: [
+    'Your registration has been received. Our team will post your reply and class/portal link here shortly.',
+    'ምዝገባዎ ደርሶናል። ማዕከሉ ምላሽ እና የመግቢያ ሊንክ ሲልክልዎ እዚህ ይታያል።',
+  ],
+  openAssignedLinkBtn: ['Open Your Class / Portal Link', 'የተሰጠዎትን ሊንክ ይክፈቱ'],
+  repliedAtLabel: ['Replied at', 'ምላሽ የተሰጠበት ጊዜ'],
+  saveCodeNotice: [
+    'Save this reference code to check the center’s reply and receive your direct class link right here on the website.',
+    'ይህን የምዝገባ ኮድ ይያዙት፤ የማዕከሉን ምላሽና የመግቢያ ሊንክዎን እዚሁ ድረገጽ ላይ ለማየት ያገለግልዎታል።',
+  ],
+  goToCheckReplyBtn: ['Check Reply With This Code', 'በዚህ ኮድ ምላሽ ይመልከቱ'],
+  replyToStudentBtn: ['Reply / Send Link', 'ምላሽ / ሊንክ ላክ'],
+  replyStudentModalTitle: ['Reply to Website Registration', 'በድረገጽ ለተመዘገበ ተማሪ ምላሽ መስጠት'],
+  websiteReplyMessageLabel: ['Reply Message to Student', 'ለተማሪው የሚታይ ምላሽ መልእክት'],
+  websiteReplyPlaceholder: [
+    'e.g. Welcome! Your free trial class is scheduled for tomorrow at 4:00 PM. Click the link below to join.',
+    'ምሳሌ፦ እንኳን ደህና መጡ! የሙከራ ክላስዎ ነገ 10:00 ሰዓት ላይ ተዘጋጅቷል። ከታች ያለውን ሊንክ ተጭነው ይግቡ።',
+  ],
+  websiteTrialLinkLabel: ['Trial / Meeting / Portal Link (optional)', 'የሙከራ ክላስ ወይም መግቢያ ሊንክ (አማራጭ)'],
+  websiteTrialLinkPlaceholder: ['https://... or /login/student?token=...', 'https://... ወይም /login/student?token=...'],
+  issueAndAttachPortalLink: [
+    'Generate & attach direct Student Portal link automatically',
+    'ቀጥተኛ የትማሪ ፖርታል መግቢያ ሊንክ በራስ-ሰር አዘጋጅተህ አያይዝ',
+  ],
+  replySavedNotice: ['Reply & link saved for student', 'ምላሹ እና ሊንኩ ለተማሪው ተቀምጧል'],
+  repliedBadge: ['Replied', 'ምላሽ ተሰጥቷል'],
+  awaitingReplyBadge: ['Awaiting Reply', 'ምላሽ ይጠብቃል'],
+  portalBaseUrlLabel: [
+    'Public Portal / App URL (for shared phone links)',
+    'የተማሪ/ሰራተኛ ሊንክ ዋና አድራሻ (Deployed App URL)',
+  ],
+  portalBaseUrlHint: [
+    'Optional: paste your deployed site URL (e.g. Altcloud or custom domain). Leave empty to automatically convert developer preview links to the public shared URL.',
+    'አማራጭ፦ የAltcloud ወይም የራስዎን የተጫነ የአፕሊኬሽን አድራሻ (https://...) እዚህ ያስገቡ። ባዶ ከተዉት ሊንኮች በራስ-ሰር AI Studio ሳይከፍቱ ወደ ህዝብ አድራሻ (ais-pre) ይቀየራሉ።',
+  ],
+  studentLinkPublicHint: [
+    'This link uses the public app address so students can open it directly on their phone without signing into AI Studio.',
+    'ይህ ሊንክ ተማሪዎች በስልካቸው ሲከፍቱት ወደ AI Studio ሳይገቡ ቀጥታ ወደ ፖርታሉ እንዲገቡ ተደርጎ ተዘጋጅቷል።',
+  ],
 };
 
 export const ROLE_LABELS: Record<Role, [string, string]> = {
@@ -1155,7 +1241,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   );
 
   const roleLabel = useCallback(
-    (role: Role) => ROLE_LABELS[role][lang === 'en' ? 0 : 1],
+    (role: Role) => ROLE_LABELS?.[role]?.[lang === 'en' ? 0 : 1] ?? String(role ?? ''),
     [lang]
   );
 

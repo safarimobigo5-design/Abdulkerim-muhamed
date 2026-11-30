@@ -21,6 +21,7 @@ import {
   EmptyState,
   Field,
   Input,
+  Modal,
   PageHeader,
   Select,
   StatusTag,
@@ -29,6 +30,7 @@ import {
 import { apiFetch, formatDate, useToast } from '../lib/api.tsx';
 import { resolveCenterImage } from '../lib/centerAssets.ts';
 import { useI18n } from '../lib/i18n.tsx';
+import { resolvePublicPortalOrigin } from '../shared/publicUrl.ts';
 import { isValidRole, perms } from '../shared/roles.ts';
 import type {
   BlogPost,
@@ -44,9 +46,18 @@ interface WebsiteStudentRow {
   full_name: string;
   phone: string;
   course_id: string | null;
+  course_title: string | null;
   status: StudentStatus;
+  enrollment_type: 'trial' | 'regular';
+  fee_amount_etb: number | null;
+  paid_months: number | null;
+  remaining_lessons: string | null;
   preferred_start_time: string | null;
   preferred_end_time: string | null;
+  preferred_time_note: string | null;
+  website_reply: string | null;
+  website_replied_at: string | null;
+  website_trial_link: string | null;
   created_at: string;
 }
 
@@ -72,6 +83,7 @@ export function WebsiteCmsPage() {
   const [copiedKey, setCopiedKey] = useState('');
 
   const [profile, setProfile] = useState<CenterProfile | null>(null);
+  const [serverPublicUrl, setServerPublicUrl] = useState('');
   const [blogPosts, setBlogPosts] = useState<BlogPost[]>([]);
   const [mediaItems, setMediaItems] = useState<CenterMediaItem[]>([]);
   const [comments, setComments] = useState<CenterComment[]>([]);
@@ -102,18 +114,30 @@ export function WebsiteCmsPage() {
   });
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyTarget, setReplyTarget] = useState<WebsiteStudentRow | null>(null);
+  const [studentReplyForm, setStudentReplyForm] = useState({
+    enrollment_type: 'trial' as 'trial' | 'regular',
+    fee_amount_etb: '0',
+    website_reply: '',
+    website_trial_link: '',
+    issue_portal_link: false,
+  });
+
+  const canIssuePortalLink = perms.issueStudentLoginLink(activeRole);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiFetch<{
         centerProfile: CenterProfile;
+        publicAppUrl?: string;
         blogPosts: BlogPost[];
         mediaItems: CenterMediaItem[];
         comments: CenterComment[];
         websiteStudents: WebsiteStudentRow[];
       }>('/api/website/manage', { role: activeRole });
       setProfile(res.centerProfile);
+      setServerPublicUrl(res.publicAppUrl || '');
       setBlogPosts(res.blogPosts);
       setMediaItems(res.mediaItems);
       setComments(res.comments);
@@ -142,7 +166,11 @@ export function WebsiteCmsPage() {
     );
   }
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = resolvePublicPortalOrigin({
+    configuredPortalUrl: profile?.portal_base_url,
+    serverPublicUrl,
+    currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+  });
 
   async function copySnippet(key: string, text: string) {
     try {
@@ -160,11 +188,15 @@ export function WebsiteCmsPage() {
     if (!profile) return;
     setBusy(true);
     try {
-      await apiFetch('/api/website/profile', {
-        method: 'PUT',
-        role: activeRole,
-        body: JSON.stringify(profile),
-      });
+      const res = await apiFetch<{ centerProfile: CenterProfile; publicAppUrl?: string }>(
+        '/api/website/profile',
+        {
+          method: 'PUT',
+          role: activeRole,
+          body: JSON.stringify(profile),
+        }
+      );
+      if (res.publicAppUrl) setServerPublicUrl(res.publicAppUrl);
       toast.success(t('saved'));
       await load();
     } catch (err) {
@@ -229,6 +261,46 @@ export function WebsiteCmsPage() {
         method: 'DELETE',
         role: activeRole,
       });
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openStudentReply(s: WebsiteStudentRow) {
+    setReplyTarget(s);
+    setStudentReplyForm({
+      enrollment_type: s.enrollment_type ?? 'regular',
+      fee_amount_etb: s.fee_amount_etb !== null && s.fee_amount_etb !== undefined ? String(s.fee_amount_etb) : '0',
+      website_reply: s.website_reply ?? '',
+      website_trial_link: s.website_trial_link ?? '',
+      issue_portal_link: false,
+    });
+  }
+
+  async function handleSaveStudentReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!replyTarget) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/api/website/students/${replyTarget.id}/reply`, {
+        method: 'POST',
+        role: activeRole,
+        body: JSON.stringify({
+          enrollment_type: studentReplyForm.enrollment_type,
+          fee_amount_etb:
+            studentReplyForm.fee_amount_etb.trim() === ''
+              ? null
+              : Math.max(0, Math.round(Number(studentReplyForm.fee_amount_etb) || 0)),
+          website_reply: studentReplyForm.website_reply,
+          website_trial_link: studentReplyForm.website_trial_link,
+          issue_portal_link: canIssuePortalLink ? studentReplyForm.issue_portal_link : false,
+        }),
+      });
+      toast.success(t('replySavedNotice'));
+      setReplyTarget(null);
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -814,26 +886,62 @@ POST ${origin}/api/public/comments`;
                       <tr className="border-b border-border text-xs text-muted-foreground">
                         <th className="py-2 pr-3 font-medium">{t('student')}</th>
                         <th className="py-2 pr-3 font-medium">{t('phone')}</th>
+                        <th className="py-2 pr-3 font-medium">{t('enrollmentTypeLabel')} / {t('etbCurrency')}</th>
                         <th className="py-2 pr-3 font-medium">{t('preferredTimeLabel')}</th>
                         <th className="py-2 pr-3 font-medium">{t('status')}</th>
-                        <th className="py-2 font-medium">{t('createdAt')}</th>
+                        <th className="py-2 font-medium">{t('actions')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/70">
                       {websiteStudents.map((s) => (
                         <tr key={s.id}>
-                          <td className="py-2.5 pr-3 font-medium text-foreground">{s.full_name}</td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-medium text-foreground">{s.full_name}</p>
+                            <p className="font-mono text-[11px] text-muted-foreground">
+                              {s.id.toUpperCase()}
+                              {s.course_title ? ` · ${s.course_title}` : ''}
+                            </p>
+                          </td>
                           <td className="py-2.5 pr-3 font-mono text-xs">{s.phone}</td>
+                          <td className="py-2.5 pr-3 text-xs">
+                            <p className="font-semibold text-foreground">
+                              {s.enrollment_type === 'trial' ? t('trialClassShort') : t('regularClassShort')}
+                            </p>
+                            <p className="font-mono text-primary">
+                              {(s.fee_amount_etb ?? 0).toLocaleString()} {t('etbCurrency')}
+                            </p>
+                          </td>
                           <td className="py-2.5 pr-3 font-mono text-xs text-muted-foreground">
                             {s.preferred_start_time
                               ? `${s.preferred_start_time}${s.preferred_end_time ? `–${s.preferred_end_time}` : ''}`
                               : '—'}
                           </td>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pr-3 space-y-1">
                             <StatusTag status={s.status} />
+                            <div>
+                              <span
+                                className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  s.website_reply || s.website_trial_link
+                                    ? 'bg-primary/10 text-primary'
+                                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {s.website_reply || s.website_trial_link
+                                  ? t('repliedBadge')
+                                  : t('awaitingReplyBadge')}
+                              </span>
+                            </div>
                           </td>
-                          <td className="py-2.5 text-xs text-muted-foreground">
-                            {formatDate(s.created_at)}
+                          <td className="py-2.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openStudentReply(s)}
+                            >
+                              <MessageSquare className="size-3.5" />
+                              {t('replyToStudentBtn')}
+                            </Button>
                           </td>
                         </tr>
                       ))}
@@ -930,6 +1038,16 @@ POST ${origin}/api/public/comments`;
                     />
                   </Field>
                 </div>
+                <Field label={t('portalBaseUrlLabel')}>
+                  <Input
+                    type="url"
+                    value={profile.portal_base_url ?? ''}
+                    onChange={(e) => setProfile({ ...profile, portal_base_url: e.target.value })}
+                    placeholder="https://..."
+                    className="font-mono text-xs"
+                  />
+                  <p className="mt-1 text-xs text-muted-foreground">{t('portalBaseUrlHint')}</p>
+                </Field>
                 <Button type="submit" disabled={busy}>
                   <Save className="size-4" />
                   {t('saveCenterProfile')}
@@ -939,6 +1057,115 @@ POST ${origin}/api/public/comments`;
           )}
         </>
       )}
+
+      <Modal
+        open={Boolean(replyTarget)}
+        onClose={() => setReplyTarget(null)}
+        title={t('replyStudentModalTitle')}
+        maxWidth="max-w-xl"
+      >
+        {replyTarget && (
+          <form onSubmit={handleSaveStudentReply} className="space-y-4">
+            <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">{replyTarget.full_name}</span>
+                <span className="font-mono text-primary">{replyTarget.id.toUpperCase()}</span>
+              </div>
+              <p className="text-muted-foreground">
+                {replyTarget.phone}
+                {replyTarget.course_title ? ` · ${replyTarget.course_title}` : ''}
+                {replyTarget.preferred_start_time
+                  ? ` · ${replyTarget.preferred_start_time}${replyTarget.preferred_end_time ? `–${replyTarget.preferred_end_time}` : ''}`
+                  : ''}
+              </p>
+              {replyTarget.remaining_lessons && (
+                <p className="text-muted-foreground">{replyTarget.remaining_lessons}</p>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t('enrollmentTypeLabel')}>
+                <Select
+                  value={studentReplyForm.enrollment_type}
+                  onChange={(e) => {
+                    const nextType = e.target.value === 'trial' ? 'trial' : 'regular';
+                    setStudentReplyForm({
+                      ...studentReplyForm,
+                      enrollment_type: nextType,
+                      fee_amount_etb: nextType === 'trial' ? '0' : studentReplyForm.fee_amount_etb,
+                    });
+                  }}
+                >
+                  <option value="trial">{t('trialClassShort')}</option>
+                  <option value="regular">{t('regularClassShort')}</option>
+                </Select>
+              </Field>
+              <Field label={t('feeAmountEtbLabel')}>
+                <Input
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  value={studentReplyForm.fee_amount_etb}
+                  onChange={(e) =>
+                    setStudentReplyForm({ ...studentReplyForm, fee_amount_etb: e.target.value })
+                  }
+                />
+              </Field>
+            </div>
+
+            <Field label={t('websiteReplyMessageLabel')}>
+              <Textarea
+                rows={4}
+                value={studentReplyForm.website_reply}
+                onChange={(e) =>
+                  setStudentReplyForm({ ...studentReplyForm, website_reply: e.target.value })
+                }
+                placeholder={t('websiteReplyPlaceholder')}
+              />
+            </Field>
+
+            <Field label={t('websiteTrialLinkLabel')}>
+              <Input
+                value={studentReplyForm.website_trial_link}
+                onChange={(e) =>
+                  setStudentReplyForm({ ...studentReplyForm, website_trial_link: e.target.value })
+                }
+                placeholder={t('websiteTrialLinkPlaceholder')}
+                className="font-mono text-xs"
+              />
+            </Field>
+
+            {canIssuePortalLink &&
+              replyTarget.status !== 'left' &&
+              replyTarget.status !== 'cancelled' && (
+                <label className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={studentReplyForm.issue_portal_link}
+                    onChange={(e) =>
+                      setStudentReplyForm({
+                        ...studentReplyForm,
+                        issue_portal_link: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 size-4 rounded border-border accent-primary"
+                  />
+                  <span>{t('issueAndAttachPortalLink')}</span>
+                </label>
+              )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setReplyTarget(null)}>
+                {t('cancel')}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                <Save className="size-4" />
+                {t('save')}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Link2,
+  MessageSquare,
   Pencil,
   Plus,
   ShieldOff,
@@ -31,6 +32,7 @@ import {
 } from '../components/ui.tsx';
 import { apiFetch, formatDate, useAppData, useToast } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
+import { buildPublicPortalUrl } from '../shared/publicUrl.ts';
 import { isValidRole, perms } from '../shared/roles.ts';
 import type { Student, StudentStatus } from '../shared/types.ts';
 
@@ -86,6 +88,10 @@ export function StudentsPage() {
   const canDelete = perms.deleteStudents(activeRole);
   const canIssueLink = perms.issueStudentLoginLink(activeRole);
   const canRevokeLink = activeRole === 'admin' || activeRole === 'owner';
+  const canReplyWebsite =
+    perms.manageWebsiteContent(activeRole) ||
+    perms.approveStudentRegistration(activeRole) ||
+    perms.registerStudents(activeRole);
 
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,6 +112,15 @@ export function StudentsPage() {
   const [copiedStudentId, setCopiedStudentId] = useState<string | null>(null);
   const [manualLinkModal, setManualLinkModal] = useState<{ name: string; url: string } | null>(null);
 
+  const [replyTarget, setReplyTarget] = useState<Student | null>(null);
+  const [replyForm, setReplyForm] = useState({
+    enrollment_type: 'trial' as 'trial' | 'regular',
+    fee_amount_etb: '0',
+    website_reply: '',
+    website_trial_link: '',
+    issue_portal_link: false,
+  });
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [form, setForm] = useState({
@@ -118,6 +133,8 @@ export function StudentsPage() {
     source: '',
     start_date: todayYYYYMMDD(),
     paid_months: '1',
+    enrollment_type: 'regular' as 'trial' | 'regular',
+    fee_amount_etb: '',
     remaining_lessons: '',
     preferred_start_time: '',
     preferred_end_time: '',
@@ -180,6 +197,8 @@ export function StudentsPage() {
       source: '',
       start_date: todayYYYYMMDD(),
       paid_months: '1',
+      enrollment_type: 'regular',
+      fee_amount_etb: '',
       remaining_lessons: '',
       preferred_start_time: '',
       preferred_end_time: '',
@@ -200,6 +219,9 @@ export function StudentsPage() {
       source: st.source,
       start_date: st.start_date ?? st.created_at.slice(0, 10),
       paid_months: st.paid_months !== undefined && st.paid_months !== null ? String(st.paid_months) : '',
+      enrollment_type: st.enrollment_type ?? 'regular',
+      fee_amount_etb:
+        st.fee_amount_etb !== undefined && st.fee_amount_etb !== null ? String(st.fee_amount_etb) : '',
       remaining_lessons: st.remaining_lessons ?? '',
       preferred_start_time: st.preferred_start_time ?? '',
       preferred_end_time: st.preferred_end_time ?? '',
@@ -208,12 +230,55 @@ export function StudentsPage() {
     setModalOpen(true);
   }
 
+  function openReplyModal(st: Student) {
+    setReplyTarget(st);
+    setReplyForm({
+      enrollment_type: st.enrollment_type ?? 'regular',
+      fee_amount_etb:
+        st.fee_amount_etb !== undefined && st.fee_amount_etb !== null ? String(st.fee_amount_etb) : '0',
+      website_reply: st.website_reply ?? '',
+      website_trial_link: st.website_trial_link ?? '',
+      issue_portal_link: false,
+    });
+  }
+
+  async function handleSaveReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!replyTarget) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/api/website/students/${replyTarget.id}/reply`, {
+        method: 'POST',
+        role: activeRole,
+        body: JSON.stringify({
+          enrollment_type: replyForm.enrollment_type,
+          fee_amount_etb:
+            replyForm.fee_amount_etb.trim() === ''
+              ? null
+              : Math.max(0, Math.round(Number(replyForm.fee_amount_etb) || 0)),
+          website_reply: replyForm.website_reply,
+          website_trial_link: replyForm.website_trial_link,
+          issue_portal_link: canIssueLink ? replyForm.issue_portal_link : false,
+        }),
+      });
+      toast.success(t('replySavedNotice'));
+      setReplyTarget(null);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     try {
       const paidMonthsNum =
         form.paid_months.trim() === '' ? null : Math.max(0, Math.min(120, Math.trunc(Number(form.paid_months))));
+      const feeEtbNum =
+        form.fee_amount_etb.trim() === '' ? null : Math.max(0, Math.round(Number(form.fee_amount_etb) || 0));
       const payload: Record<string, unknown> = {
         full_name: form.full_name,
         phone: form.phone,
@@ -221,7 +286,9 @@ export function StudentsPage() {
         course_id: form.course_id || null,
         source: form.source,
         start_date: form.start_date || null,
-        paid_months: paidMonthsNum,
+        paid_months: form.enrollment_type === 'trial' ? 0 : paidMonthsNum,
+        enrollment_type: form.enrollment_type,
+        fee_amount_etb: form.enrollment_type === 'trial' && feeEtbNum === null ? 0 : feeEtbNum,
         remaining_lessons: form.remaining_lessons || null,
         preferred_start_time: form.preferred_start_time || null,
         preferred_end_time: form.preferred_end_time || null,
@@ -328,11 +395,19 @@ export function StudentsPage() {
   async function handleCopyLoginLink(s: Student) {
     setLinkBusyId(s.id);
     try {
-      const res = await apiFetch<{ loginPath: string; expiresAt: string; studentName: string }>(
-        `/api/students/${s.id}/login-link`,
-        { method: 'POST', role: activeRole }
-      );
-      const fullUrl = `${window.location.origin}${res.loginPath}`;
+      const res = await apiFetch<{
+        loginPath: string;
+        loginUrl?: string;
+        publicAppUrl?: string;
+        expiresAt: string;
+        studentName: string;
+      }>(`/api/students/${s.id}/login-link`, { method: 'POST', role: activeRole });
+      const fullUrl =
+        res.loginUrl ||
+        buildPublicPortalUrl(res.loginPath, {
+          serverPublicUrl: res.publicAppUrl || appData?.publicAppUrl,
+          currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+        });
       try {
         if (navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(fullUrl);
@@ -547,7 +622,13 @@ export function StudentsPage() {
                   return (
                     <div className="space-y-0.5 text-xs">
                       <p className="font-mono text-foreground">{s.start_date || formatDate(s.created_at)}</p>
-                      {s.paid_months !== undefined && s.paid_months !== null && (
+                      {(s.enrollment_type === 'trial' || (s.fee_amount_etb !== undefined && s.fee_amount_etb !== null)) && (
+                        <p className="font-mono text-[11px] font-semibold text-primary">
+                          {s.enrollment_type === 'trial' ? `${t('trialClassShort')} · ` : ''}
+                          {(s.fee_amount_etb ?? 0).toLocaleString()} {t('etbCurrency')}
+                        </p>
+                      )}
+                      {s.paid_months !== undefined && s.paid_months !== null && s.paid_months > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-muted-foreground">
                             {s.paid_months} {t('monthsUnit')}
@@ -617,7 +698,7 @@ export function StudentsPage() {
                 value: (s) => s.status,
                 render: (s) => <StatusTag status={s.status} />,
               },
-              ...(canEditFields || canApprove || canMarkLeft || canDelete
+              ...(canEditFields || canApprove || canMarkLeft || canDelete || canReplyWebsite
                 ? [
                     {
                       key: 'actions',
@@ -625,6 +706,17 @@ export function StudentsPage() {
                       value: () => '',
                       render: (s: Student) => (
                         <div className="flex flex-wrap items-center gap-1">
+                          {canReplyWebsite && s.source === 'website' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              title={t('replyToStudentBtn')}
+                              onClick={() => openReplyModal(s)}
+                            >
+                              <MessageSquare className="size-3.5 text-primary" />
+                              {t('replyToStudentBtn')}
+                            </Button>
+                          )}
                           {canApprove && s.status === 'pending' && (
                             <>
                               <Button
@@ -711,6 +803,35 @@ export function StudentsPage() {
                 required
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={t('enrollmentTypeLabel')}>
+              <Select
+                value={form.enrollment_type}
+                onChange={(e) => {
+                  const nextType = e.target.value === 'trial' ? 'trial' : 'regular';
+                  setForm({
+                    ...form,
+                    enrollment_type: nextType,
+                    fee_amount_etb: nextType === 'trial' ? '0' : form.fee_amount_etb,
+                  });
+                }}
+              >
+                <option value="regular">{t('regularClassShort')}</option>
+                <option value="trial">{t('trialClassShort')}</option>
+              </Select>
+            </Field>
+            <Field label={t('feeAmountEtbLabel')}>
+              <Input
+                type="number"
+                min={0}
+                max={1000000}
+                value={form.fee_amount_etb}
+                onChange={(e) => setForm({ ...form, fee_amount_etb: e.target.value })}
+                placeholder="1500"
               />
             </Field>
           </div>
@@ -1065,7 +1186,65 @@ export function StudentsPage() {
                   <p className="text-xs text-muted-foreground">{t('registeredBy')}</p>
                   <p className="font-medium text-foreground">{nameOf(detailStudent.registered_by)}</p>
                 </div>
+                <div className="rounded-lg bg-muted/40 p-3">
+                  <p className="text-xs text-muted-foreground">{t('enrollmentTypeLabel')}</p>
+                  <p className="font-medium text-foreground">
+                    {detailStudent.enrollment_type === 'trial'
+                      ? t('trialClassShort')
+                      : t('regularClassShort')}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-3">
+                  <p className="text-xs text-muted-foreground">{t('feeAmountEtbLabel')}</p>
+                  <p className="font-mono font-semibold text-primary">
+                    {(detailStudent.fee_amount_etb ?? 0).toLocaleString()} {t('etbCurrency')}
+                  </p>
+                </div>
               </div>
+
+              {(detailStudent.website_reply || detailStudent.website_trial_link) && (
+                <div className="rounded-xl border border-primary/25 bg-primary/5 p-3 text-sm space-y-1.5">
+                  <p className="text-xs font-semibold text-primary">{t('centerReplyTitle')}</p>
+                  {detailStudent.website_reply && (
+                    <p className="whitespace-pre-line text-xs text-foreground">
+                      {detailStudent.website_reply}
+                    </p>
+                  )}
+                  {detailStudent.website_trial_link && (() => {
+                    const resolvedTrialUrl = buildPublicPortalUrl(detailStudent.website_trial_link, {
+                      serverPublicUrl: appData?.publicAppUrl,
+                      currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+                    });
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-card px-2.5 py-2">
+                        <p className="min-w-0 flex-1 break-all font-mono text-[11px] text-primary">
+                          {resolvedTrialUrl}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            try {
+                              if (navigator.clipboard?.writeText) {
+                                await navigator.clipboard.writeText(resolvedTrialUrl);
+                                toast.success(t('copied'));
+                              } else {
+                                setManualLinkModal({ name: detailStudent.full_name, url: resolvedTrialUrl });
+                              }
+                            } catch {
+                              setManualLinkModal({ name: detailStudent.full_name, url: resolvedTrialUrl });
+                            }
+                          }}
+                        >
+                          <Copy className="size-3.5" />
+                          {t('copy')}
+                        </Button>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               {detailStudent.status === 'left' && (
                 <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
@@ -1080,6 +1259,19 @@ export function StudentsPage() {
               )}
 
               <div className="flex flex-wrap justify-end gap-2 pt-2">
+                {canReplyWebsite && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      const target = detailStudent;
+                      setDetailStudent(null);
+                      openReplyModal(target);
+                    }}
+                  >
+                    <MessageSquare className="size-3.5" />
+                    {t('replyToStudentBtn')}
+                  </Button>
+                )}
                 {canIssueLink && detailStudent.status !== 'left' && detailStudent.status !== 'cancelled' && (
                   <Button
                     variant="secondary"
@@ -1146,6 +1338,7 @@ export function StudentsPage() {
               onFocus={(e) => e.currentTarget.select()}
               className="font-mono text-xs"
             />
+            <p className="text-xs text-muted-foreground">{t('studentLinkPublicHint')}</p>
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
@@ -1165,6 +1358,97 @@ export function StudentsPage() {
               <Button onClick={() => setManualLinkModal(null)}>{t('done')}</Button>
             </div>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(replyTarget)}
+        onClose={() => setReplyTarget(null)}
+        title={t('replyStudentModalTitle')}
+        maxWidth="max-w-xl"
+      >
+        {replyTarget && (
+          <form onSubmit={handleSaveReply} className="space-y-4">
+            <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">{replyTarget.full_name}</span>
+                <span className="font-mono text-primary">{replyTarget.id.toUpperCase()}</span>
+              </div>
+              <p className="text-muted-foreground">{replyTarget.phone}</p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t('enrollmentTypeLabel')}>
+                <Select
+                  value={replyForm.enrollment_type}
+                  onChange={(e) => {
+                    const nextType = e.target.value === 'trial' ? 'trial' : 'regular';
+                    setReplyForm({
+                      ...replyForm,
+                      enrollment_type: nextType,
+                      fee_amount_etb: nextType === 'trial' ? '0' : replyForm.fee_amount_etb,
+                    });
+                  }}
+                >
+                  <option value="trial">{t('trialClassShort')}</option>
+                  <option value="regular">{t('regularClassShort')}</option>
+                </Select>
+              </Field>
+              <Field label={t('feeAmountEtbLabel')}>
+                <Input
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  value={replyForm.fee_amount_etb}
+                  onChange={(e) => setReplyForm({ ...replyForm, fee_amount_etb: e.target.value })}
+                />
+              </Field>
+            </div>
+
+            <Field label={t('websiteReplyMessageLabel')}>
+              <Textarea
+                rows={4}
+                value={replyForm.website_reply}
+                onChange={(e) => setReplyForm({ ...replyForm, website_reply: e.target.value })}
+                placeholder={t('websiteReplyPlaceholder')}
+              />
+            </Field>
+
+            <Field label={t('websiteTrialLinkLabel')}>
+              <Input
+                value={replyForm.website_trial_link}
+                onChange={(e) =>
+                  setReplyForm({ ...replyForm, website_trial_link: e.target.value })
+                }
+                placeholder={t('websiteTrialLinkPlaceholder')}
+                className="font-mono text-xs"
+              />
+            </Field>
+
+            {canIssueLink && replyTarget.status !== 'left' && replyTarget.status !== 'cancelled' && (
+              <label className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs font-medium text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={replyForm.issue_portal_link}
+                  onChange={(e) =>
+                    setReplyForm({ ...replyForm, issue_portal_link: e.target.checked })
+                  }
+                  className="mt-0.5 size-4 rounded border-border accent-primary"
+                />
+                <span>{t('issueAndAttachPortalLink')}</span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setReplyTarget(null)}>
+                {t('cancel')}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                <Check className="size-4" />
+                {t('save')}
+              </Button>
+            </div>
+          </form>
         )}
       </Modal>
     </div>

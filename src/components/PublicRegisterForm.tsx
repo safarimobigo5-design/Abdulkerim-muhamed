@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Clock, Send } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Banknote, CheckCircle2, Clock, Search, Send, Sparkles } from 'lucide-react';
 import { Button, Field, Input, Select, Textarea } from './ui.tsx';
+import { apiFetch } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 
 export interface PublicCourseOption {
@@ -8,18 +9,22 @@ export interface PublicCourseOption {
   title: string;
   level: string;
   description: string;
+  monthly_fee_etb?: number;
 }
 
 export function PublicRegisterForm({
   courses,
   compact = false,
+  onSwitchToCheckStatus,
 }: {
   courses: PublicCourseOption[];
   compact?: boolean;
+  onSwitchToCheckStatus?: (referenceCode: string, phone: string) => void;
 }) {
   const { t } = useI18n();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [enrollmentType, setEnrollmentType] = useState<'trial' | 'regular'>('trial');
   const [courseId, setCourseId] = useState(courses[0]?.id ?? '');
   const [paidMonths, setPaidMonths] = useState('1');
   const [preferredStart, setPreferredStart] = useState('');
@@ -28,7 +33,24 @@ export function PublicRegisterForm({
   const [remainingLessons, setRemainingLessons] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [success, setSuccess] = useState<{ referenceCode: string; studentName: string } | null>(null);
+  const [success, setSuccess] = useState<{
+    referenceCode: string;
+    studentName: string;
+    phone: string;
+    enrollmentType: 'trial' | 'regular';
+    feeAmountEtb: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!courseId && courses.length > 0) {
+      setCourseId(courses[0].id);
+    }
+  }, [courses, courseId]);
+
+  const selectedCourse = courses.find((c) => c.id === courseId) ?? courses[0];
+  const monthlyFeeEtb = selectedCourse?.monthly_fee_etb ?? 1500;
+  const parsedMonths = Math.max(1, Math.min(60, Math.trunc(Number(paidMonths) || 1)));
+  const estimatedTotalEtb = enrollmentType === 'trial' ? 0 : monthlyFeeEtb * parsedMonths;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -39,32 +61,37 @@ export function PublicRegisterForm({
     }
     setBusy(true);
     try {
-      const res = await fetch('/api/public/students/register', {
+      const submittedPhone = phone.trim();
+      const json = await apiFetch<{
+        ok?: boolean;
+        referenceCode?: string;
+        studentName?: string;
+        enrollmentType?: 'trial' | 'regular';
+        feeAmountEtb?: number;
+        error?: string;
+      }>('/api/public/students/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           full_name: fullName.trim(),
-          phone: phone.trim(),
+          phone: submittedPhone,
+          enrollment_type: enrollmentType,
           course_id: courseId || undefined,
-          paid_months: Number(paidMonths) || 1,
+          paid_months: enrollmentType === 'trial' ? 0 : parsedMonths,
           preferred_start_time: preferredStart || undefined,
           preferred_end_time: preferredEnd || undefined,
           preferred_time_note: preferredNote.trim() || undefined,
           remaining_lessons: remainingLessons.trim() || undefined,
         }),
       });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        referenceCode?: string;
-        studentName?: string;
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error || `HTTP ${res.status}`);
+      if (!json.ok) {
+        throw new Error(json.error || 'Registration failed');
       }
       setSuccess({
         referenceCode: json.referenceCode || 'REG',
         studentName: json.studentName || fullName.trim(),
+        phone: submittedPhone,
+        enrollmentType: json.enrollmentType === 'trial' ? 'trial' : enrollmentType,
+        feeAmountEtb: typeof json.feeAmountEtb === 'number' ? json.feeAmountEtb : estimatedTotalEtb,
       });
       setFullName('');
       setPhone('');
@@ -79,18 +106,41 @@ export function PublicRegisterForm({
 
   if (success) {
     return (
-      <div className="rounded-xl border border-primary/30 bg-primary/5 p-6 text-center">
+      <div className="rounded-xl border border-primary/30 bg-primary/5 p-6 text-center space-y-3">
         <CheckCircle2 className="mx-auto size-10 text-primary" />
-        <h3 className="mt-3 font-display text-xl font-semibold text-foreground">
+        <h3 className="font-display text-xl font-semibold text-foreground">
           {t('publicRegSuccessTitle')}
         </h3>
-        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+        <p className="mx-auto max-w-md text-sm text-muted-foreground">
           {t('publicRegSuccessDesc', {
             code: success.referenceCode,
             name: success.studentName,
           })}
         </p>
-        <div className="mt-5">
+        <div className="mx-auto flex max-w-md flex-wrap items-center justify-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-xs">
+          <span>
+            {t('regRefCodeLabel')}:{' '}
+            <strong className="font-mono text-primary">{success.referenceCode}</strong>
+          </span>
+          <span className="text-muted-foreground">·</span>
+          <span>
+            {success.enrollmentType === 'trial' ? t('trialClassShort') : t('regularClassShort')}:{' '}
+            <strong className="font-mono text-foreground">
+              {success.feeAmountEtb.toLocaleString()} {t('etbCurrency')}
+            </strong>
+          </span>
+        </div>
+        <p className="mx-auto max-w-md text-xs text-muted-foreground">{t('saveCodeNotice')}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+          {onSwitchToCheckStatus && (
+            <Button
+              type="button"
+              onClick={() => onSwitchToCheckStatus(success.referenceCode, success.phone)}
+            >
+              <Search className="size-4" />
+              {t('goToCheckReplyBtn')}
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={() => setSuccess(null)}>
             {t('registerAnotherStudent')}
           </Button>
@@ -106,6 +156,58 @@ export function PublicRegisterForm({
           {errorMsg}
         </div>
       )}
+
+      {/* Class Type: Free Trial Class vs Regular Paid Plan in ETB */}
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-foreground">{t('enrollmentTypeLabel')}</p>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setEnrollmentType('trial')}
+            className={`rounded-xl border p-3.5 text-left transition-colors ${
+              enrollmentType === 'trial'
+                ? 'border-primary bg-primary/10 ring-1 ring-primary'
+                : 'border-border bg-background hover:border-primary/40'
+            }`}
+          >
+            <span className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="size-3.5 text-primary" />
+                {t('trialClassShort')}
+              </span>
+              <span className="rounded-md bg-primary px-2 py-0.5 font-mono text-[11px] text-primary-foreground">
+                0 {t('etbCurrency')}
+              </span>
+            </span>
+            <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">
+              {t('trialClassDesc')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setEnrollmentType('regular')}
+            className={`rounded-xl border p-3.5 text-left transition-colors ${
+              enrollmentType === 'regular'
+                ? 'border-primary bg-primary/10 ring-1 ring-primary'
+                : 'border-border bg-background hover:border-primary/40'
+            }`}
+          >
+            <span className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <Banknote className="size-3.5 text-primary" />
+                {t('regularClassShort')}
+              </span>
+              <span className="rounded-md bg-secondary px-2 py-0.5 font-mono text-[11px] text-foreground">
+                {monthlyFeeEtb.toLocaleString()} {t('etbCurrency')}/{t('monthsUnit')}
+              </span>
+            </span>
+            <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">
+              {t('regularClassDesc')}
+            </span>
+          </button>
+        </div>
+      </div>
 
       <div className={compact ? 'space-y-3' : 'grid gap-4 sm:grid-cols-2'}>
         <Field label={t('studentName')}>
@@ -126,26 +228,37 @@ export function PublicRegisterForm({
         </Field>
       </div>
 
-      <div className={compact ? 'space-y-3' : 'grid gap-4 sm:grid-cols-2'}>
+      <div className={compact || enrollmentType === 'trial' ? 'space-y-3' : 'grid gap-4 sm:grid-cols-2'}>
         <Field label={t('publicRegCourseLabel')}>
           <Select value={courseId} onChange={(e) => setCourseId(e.target.value)}>
             <option value="">{t('none')}</option>
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.title} · {c.level}
+                {c.title} · {c.level} ({(c.monthly_fee_etb ?? 1500).toLocaleString()} {t('etbCurrency')})
               </option>
             ))}
           </Select>
         </Field>
-        <Field label={t('paidMonths')}>
-          <Input
-            type="number"
-            min={1}
-            max={60}
-            value={paidMonths}
-            onChange={(e) => setPaidMonths(e.target.value)}
-          />
-        </Field>
+        {enrollmentType === 'regular' && (
+          <Field label={t('paidMonths')}>
+            <Input
+              type="number"
+              min={1}
+              max={60}
+              value={paidMonths}
+              onChange={(e) => setPaidMonths(e.target.value)}
+            />
+          </Field>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-xs">
+        <span className="font-medium text-foreground">{t('estimatedTotalEtb')}:</span>
+        <span className="font-mono text-sm font-bold text-primary">
+          {estimatedTotalEtb === 0
+            ? `0 ${t('etbCurrency')} (${t('trialClassShort')})`
+            : `${estimatedTotalEtb.toLocaleString()} ${t('etbCurrency')}`}
+        </span>
       </div>
 
       <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-3">

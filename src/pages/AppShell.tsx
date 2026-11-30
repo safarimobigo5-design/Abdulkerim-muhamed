@@ -99,7 +99,7 @@ function ShellInner({ role }: { role: Role }) {
   const [dueMeeting, setDueMeeting] = useState<DueMeetingInfo | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const RoleIcon = ROLE_ICONS[role];
+  const RoleIcon = ROLE_ICONS?.[role] ?? ShieldCheck;
 
   useEffect(() => {
     if (role !== 'student' || !data) {
@@ -151,10 +151,10 @@ function ShellInner({ role }: { role: Role }) {
     return <Navigate to={`/login/${role}`} replace />;
   }
 
-  const unreadCount = data.notifications.filter((n) => !n.is_read).length;
-  const unreadMessages = data.counts.messages ?? 0;
+  const unreadCount = (data.notifications ?? []).filter((n) => !n.is_read).length;
+  const unreadMessages = data.counts?.messages ?? 0;
   const totalAlertBadge = unreadCount + unreadMessages;
-  const reviewCount = data.counts.review ?? 0;
+  const reviewCount = data.counts?.review ?? 0;
 
   async function handleConnectCloud() {
     try {
@@ -184,8 +184,9 @@ function ShellInner({ role }: { role: Role }) {
 
   const navContent = (
     <nav className="space-y-1">
-      {ROLE_TABS[role].map((tab) => {
-        const cfg = NAV_CONFIG[tab];
+      {(ROLE_TABS?.[role] ?? []).map((tab) => {
+        const cfg = NAV_CONFIG?.[tab];
+        if (!cfg) return null;
         const targetPath = cfg.segment ? `/app/${role}/${cfg.segment}` : `/app/${role}`;
         const active =
           tab === 'dashboard' || tab === 'studyHome'
@@ -244,7 +245,7 @@ function ShellInner({ role }: { role: Role }) {
 
       <div className="space-y-3 border-t border-sidebar-border pt-4">
         <p className="truncate px-1 text-xs opacity-80">
-          {data.user.full_name || data.user.email}
+          {data.user?.full_name || data.user?.email || ''}
         </p>
         {firebaseUser ? (
           <div className="flex items-center gap-2 rounded-lg bg-sidebar-accent/70 px-3 py-1.5 text-xs text-sidebar-foreground">

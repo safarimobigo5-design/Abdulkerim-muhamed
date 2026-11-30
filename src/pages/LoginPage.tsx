@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { Button, Field, Input, LanguageSwitch, ROLE_ICONS, Select } from '../components/ui.tsx';
@@ -70,9 +70,17 @@ export function LoginPage() {
   );
 
   useEffect(() => {
-    apiFetch<{ accounts: Partial<Record<Role, { email: string; full_name: string }>> }>('/api/auth/demo-accounts')
-      .then((res) => setDemoAccounts(res.accounts))
-      .catch(() => {});
+    apiFetch<{ accounts?: Partial<Record<Role, { email: string; full_name: string }>> }>('/api/auth/demo-accounts')
+      .then((res) => {
+        if (res && res.accounts && typeof res.accounts === 'object' && !Array.isArray(res.accounts)) {
+          setDemoAccounts(res.accounts);
+        } else {
+          setDemoAccounts({});
+        }
+      })
+      .catch(() => {
+        setDemoAccounts({});
+      });
   }, []);
 
   useEffect(() => {
@@ -159,8 +167,8 @@ export function LoginPage() {
   }
 
   const activeRole = role;
-  const Icon = ROLE_ICONS[activeRole];
-  const demo = demoAccounts[activeRole];
+  const Icon = ROLE_ICONS?.[activeRole] ?? ShieldCheck;
+  const demo = demoAccounts?.[activeRole];
 
   function surfaceError(err: unknown) {
     const code = err instanceof Error ? err.message : String(err);
@@ -168,7 +176,14 @@ export function LoginPage() {
     setSuggestedRoles(rolesFromApi.filter((r) => r !== activeRole));
 
     let friendly = code;
-    if (code === 'INACTIVE') {
+    if (
+      code === 'API_UNAVAILABLE' ||
+      code === 'Failed to fetch' ||
+      code.toLowerCase().includes('networkerror') ||
+      code.toLowerCase().includes('load failed')
+    ) {
+      friendly = t('apiUnavailableError');
+    } else if (code === 'INACTIVE') {
       friendly = t('inactive');
     } else if (code === 'WRONG_ROLE') {
       friendly = t('wrongRole', { role: roleLabel(activeRole) });

@@ -36,7 +36,12 @@ export function CoursesPage() {
   const [detailCourse, setDetailCourse] = useState<Course | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [form, setForm] = useState({ title: '', level: 'Foundation', description: '' });
+  const [form, setForm] = useState({
+    title: '',
+    level: 'Foundation',
+    description: '',
+    monthly_fee_etb: '1500',
+  });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -59,13 +64,18 @@ export function CoursesPage() {
 
   function openNew() {
     setEditing(null);
-    setForm({ title: '', level: 'Foundation', description: '' });
+    setForm({ title: '', level: 'Foundation', description: '', monthly_fee_etb: '1500' });
     setModalOpen(true);
   }
 
   function openEdit(c: Course) {
     setEditing(c);
-    setForm({ title: c.title, level: c.level, description: c.description });
+    setForm({
+      title: c.title,
+      level: c.level,
+      description: c.description,
+      monthly_fee_etb: String(c.monthly_fee_etb ?? 1500),
+    });
     setModalOpen(true);
   }
 
@@ -73,17 +83,23 @@ export function CoursesPage() {
     e.preventDefault();
     setBusy(true);
     try {
+      const payload = {
+        title: form.title,
+        level: form.level,
+        description: form.description,
+        monthly_fee_etb: Math.max(0, Math.round(Number(form.monthly_fee_etb) || 0)),
+      };
       if (editing) {
         await apiFetch(`/api/courses/${editing.id}`, {
           method: 'PATCH',
           role: activeRole,
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
       } else {
         await apiFetch('/api/courses', {
           method: 'POST',
           role: activeRole,
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
       }
       toast.success(t('saved'));
@@ -174,6 +190,17 @@ export function CoursesPage() {
               },
               { key: 'level', label: t('level'), value: (r) => r.level },
               {
+                key: 'monthly_fee_etb',
+                label: t('monthlyFeeEtb'),
+                numeric: true,
+                value: (r) => r.monthly_fee_etb ?? 1500,
+                render: (r) => (
+                  <span className="font-mono font-semibold text-foreground tabular-nums">
+                    {(r.monthly_fee_etb ?? 1500).toLocaleString()} {t('etbCurrency')}
+                  </span>
+                ),
+              },
+              {
                 key: 'students',
                 label: t('studentCount'),
                 numeric: true,
@@ -236,13 +263,25 @@ export function CoursesPage() {
               onChange={(e) => setForm({ ...form, title: e.target.value })}
             />
           </Field>
-          <Field label={t('level')}>
-            <Input
-              required
-              value={form.level}
-              onChange={(e) => setForm({ ...form, level: e.target.value })}
-            />
-          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={t('level')}>
+              <Input
+                required
+                value={form.level}
+                onChange={(e) => setForm({ ...form, level: e.target.value })}
+              />
+            </Field>
+            <Field label={t('monthlyFeeEtb')}>
+              <Input
+                type="number"
+                min={0}
+                max={1000000}
+                required
+                value={form.monthly_fee_etb}
+                onChange={(e) => setForm({ ...form, monthly_fee_etb: e.target.value })}
+              />
+            </Field>
+          </div>
           <Field label={t('description')}>
             <Textarea
               rows={3}
@@ -283,7 +322,10 @@ export function CoursesPage() {
                 <div>
                   <h3 className="text-lg font-semibold text-foreground">{detailCourse.title}</h3>
                   <p className="text-xs text-muted-foreground">
-                    {t('level')}: {detailCourse.level}
+                    {t('level')}: {detailCourse.level} ·{' '}
+                    <span className="font-mono font-semibold text-primary">
+                      {(detailCourse.monthly_fee_etb ?? 1500).toLocaleString()} {t('etbCurrency')}/{t('monthsUnit')}
+                    </span>
                   </p>
                 </div>
                 <StatusTag status={detailCourse.is_active ? 'active' : 'inactiveLabel'} />

@@ -80,6 +80,7 @@ export interface Course {
   title: string;
   level: string;
   description: string;
+  monthly_fee_etb?: number;
   is_active: boolean;
   created_at: string;
 }
@@ -99,6 +100,12 @@ export interface Student {
   source: string;
   start_date?: string | null;
   paid_months?: number | null;
+  enrollment_type?: 'trial' | 'regular';
+  fee_amount_etb?: number | null;
+  website_reply?: string | null;
+  website_replied_at?: string | null;
+  website_replied_by?: string | null;
+  website_trial_link?: string | null;
   remaining_lessons?: string | null;
   preferred_start_time?: string | null;
   preferred_end_time?: string | null;
@@ -582,6 +589,7 @@ export interface CenterProfile {
   address_en: string;
   address_am: string;
   website_url: string;
+  portal_base_url?: string;
   telegram_url: string;
   youtube_url: string;
   updated_at: string;
@@ -633,6 +641,7 @@ export interface CenterComment {
 
 export interface PublicSiteBundle {
   centerProfile: CenterProfile;
+  publicAppUrl?: string;
   blogPosts: BlogPost[];
   mediaItems: CenterMediaItem[];
   comments: CenterComment[];
@@ -641,6 +650,7 @@ export interface PublicSiteBundle {
     title: string;
     level: string;
     description: string;
+    monthly_fee_etb: number;
   }>;
   liveStream: {
     title_en: string;

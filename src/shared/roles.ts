@@ -102,7 +102,7 @@ export function hasTab(role: Role, tab: NavTab): boolean {
   if (tab === 'studyCertificate') {
     return ['student', 'finance', 'admin', 'owner', 'qa'].includes(role);
   }
-  return ROLE_TABS[role].includes(tab);
+  return (ROLE_TABS?.[role] ?? []).includes(tab);
 }
 
 const allow = (...roles: Role[]) => (role: Role) => roles.includes(role);

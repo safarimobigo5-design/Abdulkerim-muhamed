@@ -1,4 +1,4 @@
-import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
@@ -7,7 +7,7 @@ import { LanguageSwitch } from '../components/ui.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 
 export function PublicLiveWatchPage() {
-  const { t, roleLabel } = useI18n();
+  const { t } = useI18n();
 
   return (
     <div className="min-h-screen bg-background">
@@ -26,19 +26,6 @@ export function PublicLiveWatchPage() {
           </Link>
           <div className="flex flex-wrap items-center gap-2">
             <PWAInstallButton tone="dark" />
-            <Link
-              to="/login/student"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
-            >
-              {roleLabel('student')}
-            </Link>
-            <Link
-              to="/login/admin"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
-            >
-              <ShieldCheck className="size-3.5 text-gold" />
-              {t('adminSignIn')}
-            </Link>
             <LanguageSwitch tone="dark" />
           </div>
         </div>

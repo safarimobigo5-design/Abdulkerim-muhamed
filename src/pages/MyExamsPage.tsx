@@ -28,10 +28,10 @@ export function MyExamsPage() {
         results: ExamResult[];
         courses: Course[];
       }>('/api/my-exams', { role: activeRole });
-      setStudent(res.student);
-      setExams(res.exams);
-      setResults(res.results);
-      setCourses(res.courses);
+      setStudent(res?.student ?? null);
+      setExams(Array.isArray(res?.exams) ? res.exams : []);
+      setResults(Array.isArray(res?.results) ? res.results : []);
+      setCourses(Array.isArray(res?.courses) ? res.courses : []);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {

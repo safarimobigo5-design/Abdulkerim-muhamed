@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   AccountRecord,
@@ -85,8 +86,14 @@ export interface DatabaseState {
   centerComments: CenterComment[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const ROOT_DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
+  ? path.resolve(process.cwd(), 'data')
+  : path.resolve(import.meta.dirname, '..', 'data');
+const DATA_DIR = ROOT_DATA_DIR;
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const FALLBACK_DATA_DIR = path.join(os.tmpdir(), 'alfewz-data');
+const FALLBACK_DB_FILE = path.join(FALLBACK_DATA_DIR, 'db.json');
+let activeDbFile = DB_FILE;
 
 function currentMonth(): string {
   return new Date().toISOString().slice(0, 7);
@@ -227,6 +234,7 @@ function createSeedState(): DatabaseState {
       title: 'Tajwid Foundations',
       level: 'Beginner',
       description: 'Makharij, Sifat, and practical recitation fluency.',
+      monthly_fee_etb: 1200,
       is_active: true,
       created_at: daysAgo(80),
     },
@@ -235,6 +243,7 @@ function createSeedState(): DatabaseState {
       title: 'Arabic Grammar (Nahw & Sarf)',
       level: 'Intermediate',
       description: 'Core sentence structure, verb conjugation, and reading.',
+      monthly_fee_etb: 1500,
       is_active: true,
       created_at: daysAgo(75),
     },
@@ -243,6 +252,7 @@ function createSeedState(): DatabaseState {
       title: 'Juz Amma Memorization',
       level: 'Track A',
       description: 'Daily guided Hifz and revision checkpoints.',
+      monthly_fee_etb: 1500,
       is_active: true,
       created_at: daysAgo(60),
     },
@@ -251,6 +261,7 @@ function createSeedState(): DatabaseState {
       title: 'Fiqh & Akhlaq Essentials',
       level: 'Foundation',
       description: 'Everyday worship rulings and character ethics.',
+      monthly_fee_etb: 1000,
       is_active: false,
       created_at: daysAgo(50),
     },
@@ -1214,6 +1225,7 @@ function createSeedState(): DatabaseState {
       address_en: 'Addis Ababa, Ethiopia · Online Worldwide',
       address_am: 'አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ',
       website_url: '',
+      portal_base_url: '',
       telegram_url: 'https://t.me/alfewzacademy',
       youtube_url: '',
       updated_at: daysAgo(0),
@@ -1396,7 +1408,11 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.e2eeKeys) db.e2eeKeys = {};
   if (!db.e2eeBackups) db.e2eeBackups = {};
   if (!db.studentLoginLinks) db.studentLoginLinks = [];
-  if (!db.centerProfile) db.centerProfile = seed.centerProfile;
+  if (!db.centerProfile) {
+    db.centerProfile = seed.centerProfile;
+  } else if (db.centerProfile.portal_base_url === undefined) {
+    db.centerProfile.portal_base_url = '';
+  }
   if (!db.blogPosts) db.blogPosts = seed.blogPosts;
   if (!db.centerMedia) db.centerMedia = seed.centerMedia;
   if (!db.centerComments) db.centerComments = seed.centerComments;
@@ -1408,6 +1424,11 @@ function ensureStudyCollections(db: DatabaseState): void {
   for (const [tok, sess] of Object.entries(db.sessions ?? {})) {
     if (!sess?.role) {
       delete db.sessions[tok];
+    }
+  }
+  for (const c of db.courses ?? []) {
+    if (c.monthly_fee_etb === undefined || !Number.isFinite(Number(c.monthly_fee_etb))) {
+      c.monthly_fee_etb = c.id === 'c-1' ? 1200 : c.id === 'c-4' ? 1000 : 1500;
     }
   }
   for (const st of db.students ?? []) {
@@ -1436,15 +1457,18 @@ function ensureStudyCollections(db: DatabaseState): void {
 
 export function loadDb(): DatabaseState {
   if (stateCache) return stateCache;
-  try {
-    if (fs.existsSync(DB_FILE)) {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
-      stateCache = JSON.parse(raw) as DatabaseState;
-      ensureStudyCollections(stateCache);
-      return stateCache;
+  for (const candidate of [activeDbFile, DB_FILE, FALLBACK_DB_FILE]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf-8');
+        stateCache = JSON.parse(raw) as DatabaseState;
+        ensureStudyCollections(stateCache);
+        activeDbFile = candidate;
+        return stateCache;
+      }
+    } catch (err) {
+      console.warn(`Could not read ${candidate}, trying next fallback:`, err);
     }
-  } catch (err) {
-    console.warn('Could not read db.json, recreating seed state:', err);
   }
   stateCache = createSeedState();
   saveDb(stateCache);
@@ -1455,10 +1479,22 @@ export function saveDb(next?: DatabaseState): void {
   const target = next ?? stateCache;
   if (!target) return;
   stateCache = target;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  const serialized = JSON.stringify(target, null, 2);
+  for (const [dir, file] of [
+    [path.dirname(activeDbFile), activeDbFile],
+    [FALLBACK_DATA_DIR, FALLBACK_DB_FILE],
+  ] as const) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(file, serialized, 'utf-8');
+      activeDbFile = file;
+      return;
+    } catch (err) {
+      console.warn(`Unable to persist DB to ${file}:`, err);
+    }
   }
-  fs.writeFileSync(DB_FILE, JSON.stringify(target, null, 2), 'utf-8');
 }
 
 export function sanitizeAccount(a: AccountRecord): PublicUser {
