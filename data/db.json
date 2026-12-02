@@ -2,12 +2,13 @@
   "accounts": [
     {
       "id": "u-admin",
-      "email": "admin@alhudagateway.et",
+      "email": "abuanes0935@gmail.com",
       "password": "scrypt:5ef8995796affe8eca921122afa6bbff:ffd51cafd6e458364e8f65ffbeb36c7b38c5a175fcaebf238f58da3386554c302f8d4f1f22a220a8bef7afdfcc33f40e55ec667e457efb6e9c2a55d558b0dc5f",
-      "full_name": "Hanna Tesfaye",
+      "full_name": "Alfewz Admin",
       "phone": "+251 911 200 102",
       "is_active": true,
       "roles": [
+        "owner",
         "admin"
       ],
       "created_at": "2026-08-27T15:37:20.919Z"

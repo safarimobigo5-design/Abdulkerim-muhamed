@@ -7,7 +7,7 @@ import { ApiError, apiFetch, getClientLocalClock, setStoredToken, useToast } fro
 import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
-import { ROLES, isValidRole } from '../shared/roles.ts';
+import { EXCLUSIVE_ADMIN_EMAIL, ROLES, isAdminOrOwnerRole, isValidRole } from '../shared/roles.ts';
 import type { PublicUser, Role, StudentMeetingAssignment } from '../shared/types.ts';
 
 export function LoginPage() {
@@ -212,6 +212,8 @@ export function LoginPage() {
       friendly = t('apiUnavailableError');
     } else if (code === 'INACTIVE') {
       friendly = t('inactive');
+    } else if (code === 'ADMIN_EMAIL_RESTRICTED') {
+      friendly = t('adminEmailRestrictedError');
     } else if (code === 'WRONG_ROLE') {
       friendly = t('wrongRole', { role: roleLabel(activeRole) });
     } else if (code === 'ACCOUNT_NOT_PROVISIONED') {
@@ -449,7 +451,11 @@ export function LoginPage() {
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@alhudagateway.et"
+                      placeholder={
+                        isAdminOrOwnerRole(activeRole)
+                          ? EXCLUSIVE_ADMIN_EMAIL
+                          : 'name@alhudagateway.et'
+                      }
                     />
                   </Field>
 
@@ -497,6 +503,12 @@ export function LoginPage() {
                     >
                       {t('signInGoogle')}
                     </Button>
+                  </div>
+                )}
+
+                {mode === 'login' && isAdminOrOwnerRole(activeRole) && (
+                  <div className="mt-4 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs font-medium text-foreground">
+                    {t('adminOnlyEmailNote')}
                   </div>
                 )}
 

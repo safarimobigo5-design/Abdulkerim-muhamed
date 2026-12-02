@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  EXCLUSIVE_ADMIN_EMAIL,
+  isAdminOrOwnerRole,
+  isExclusiveAdminEmail,
+} from '../src/shared/roles.ts';
 import type {
   AccountRecord,
   ActivityLog,
@@ -117,24 +122,14 @@ function createSeedState(): DatabaseState {
 
   const accounts: AccountRecord[] = [
     {
-      id: 'u-owner',
-      email: 'owner@alhudagateway.et',
+      id: 'u-admin',
+      email: EXCLUSIVE_ADMIN_EMAIL,
       password: 'Demo1234!',
-      full_name: 'Sheikh Abdulkerim Mohammed',
+      full_name: 'Alfewz Admin',
       phone: '+251 911 200 101',
       is_active: true,
-      roles: ['owner'],
+      roles: ['owner', 'admin'],
       created_at: daysAgo(90),
-    },
-    {
-      id: 'u-admin',
-      email: 'admin@alhudagateway.et',
-      password: 'Demo1234!',
-      full_name: 'Hanna Tesfaye',
-      phone: '+251 911 200 102',
-      is_active: true,
-      roles: ['admin'],
-      created_at: daysAgo(88),
     },
     {
       id: 'u-finance',
@@ -1424,8 +1419,52 @@ function ensureStudyCollections(db: DatabaseState): void {
   } else if (db.liveStream.embed_url && db.liveStream.embed_url.includes('vdo.ninja')) {
     db.liveStream.embed_url = '';
   }
+  const existingOwnerAdmin = (db.accounts ?? []).find((a) => isExclusiveAdminEmail(a.email));
+  if (!existingOwnerAdmin) {
+    const legacyAdmin = (db.accounts ?? []).find(
+      (a) =>
+        a.id === 'u-admin' ||
+        a.email.toLowerCase() === 'admin@alhudagateway.et' ||
+        a.email.toLowerCase() === 'owner@alhudagateway.et'
+    );
+    if (legacyAdmin) {
+      legacyAdmin.email = EXCLUSIVE_ADMIN_EMAIL;
+      if (!legacyAdmin.roles.includes('admin')) legacyAdmin.roles.unshift('admin');
+      if (!legacyAdmin.roles.includes('owner')) legacyAdmin.roles.unshift('owner');
+    } else if (seed.accounts[0]) {
+      db.accounts.unshift(seed.accounts[0]);
+    }
+  } else {
+    if (!existingOwnerAdmin.roles.includes('admin')) existingOwnerAdmin.roles.unshift('admin');
+    if (!existingOwnerAdmin.roles.includes('owner')) existingOwnerAdmin.roles.unshift('owner');
+  }
+
+  const removedAccountIds = new Set<string>();
+  db.accounts = (db.accounts ?? []).filter((acc) => {
+    if (isExclusiveAdminEmail(acc.email)) return true;
+    const filteredRoles = acc.roles.filter((r) => !isAdminOrOwnerRole(r));
+    if (filteredRoles.length !== acc.roles.length) {
+      acc.roles = filteredRoles;
+    }
+    const isLegacyEmail =
+      acc.email.toLowerCase() === 'admin@alhudagateway.et' ||
+      acc.email.toLowerCase() === 'owner@alhudagateway.et';
+    if (acc.roles.length === 0 || isLegacyEmail) {
+      removedAccountIds.add(acc.id);
+      return false;
+    }
+    return true;
+  });
+
+  const exclusiveIds = new Set(
+    db.accounts.filter((a) => isExclusiveAdminEmail(a.email)).map((a) => a.id)
+  );
   for (const [tok, sess] of Object.entries(db.sessions ?? {})) {
-    if (!sess?.role) {
+    if (
+      !sess?.role ||
+      removedAccountIds.has(sess.userId) ||
+      (isAdminOrOwnerRole(sess.role) && !exclusiveIds.has(sess.userId))
+    ) {
       delete db.sessions[tok];
     }
   }

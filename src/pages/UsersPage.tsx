@@ -18,7 +18,14 @@ import {
 import { apiFetch, useAppData, useToast } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { buildPublicPortalUrl, resolvePublicPortalOrigin } from '../shared/publicUrl.ts';
-import { ROLE_TABS, ROLES, isValidRole, perms } from '../shared/roles.ts';
+import {
+  ROLE_TABS,
+  ROLES,
+  isAdminOrOwnerRole,
+  isExclusiveAdminEmail,
+  isValidRole,
+  perms,
+} from '../shared/roles.ts';
 import type { PublicUser, Role, Student } from '../shared/types.ts';
 
 function generatePassword(): string {
@@ -183,7 +190,8 @@ export function UsersPage() {
       await load();
       await refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      const code = err instanceof Error ? err.message : String(err);
+      toast.error(code === 'ADMIN_EMAIL_RESTRICTED' ? t('adminEmailRestrictedError') : code);
     } finally {
       setBusy(false);
     }
@@ -369,7 +377,7 @@ export function UsersPage() {
                     <Button size="sm" variant="ghost" onClick={() => openEdit(u)} aria-label={t('edit')}>
                       <Pencil className="size-3.5" />
                     </Button>
-                    {canDelete && u.id !== appData?.user.id && (
+                    {canDelete && u.id !== appData?.user.id && !isExclusiveAdminEmail(u.email) && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -416,7 +424,17 @@ export function UsersPage() {
                 type="email"
                 required
                 value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                onChange={(e) => {
+                  const nextEmail = e.target.value;
+                  const allowAdmin = isExclusiveAdminEmail(nextEmail);
+                  setForm({
+                    ...form,
+                    email: nextEmail,
+                    roles: allowAdmin
+                      ? form.roles
+                      : form.roles.filter((r) => !isAdminOrOwnerRole(r)),
+                  });
+                }}
               />
             </Field>
           )}
@@ -444,22 +462,36 @@ export function UsersPage() {
           <div>
             <p className="mb-2 text-xs font-medium text-muted-foreground">{t('roles')}</p>
             <div className="grid gap-2 sm:grid-cols-3">
-              {ROLES.map((r) => (
-                <label key={r} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={form.roles.includes(r)}
-                    onChange={(e) => {
-                      const next = e.target.checked
-                        ? [...form.roles, r]
-                        : form.roles.filter((item) => item !== r);
-                      setForm({ ...form, roles: next });
-                    }}
-                  />
-                  {roleLabel(r)}
-                </label>
-              ))}
+              {ROLES.map((r) => {
+                const targetEmail = editing ? editing.email : form.email;
+                const adminLocked = isAdminOrOwnerRole(r) && !isExclusiveAdminEmail(targetEmail);
+                return (
+                  <label
+                    key={r}
+                    className={cn(
+                      'flex items-center gap-2 text-sm',
+                      adminLocked && 'cursor-not-allowed opacity-45'
+                    )}
+                    title={adminLocked ? t('adminOnlyEmailNote') : undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={adminLocked}
+                      checked={form.roles.includes(r)}
+                      onChange={(e) => {
+                        if (adminLocked) return;
+                        const next = e.target.checked
+                          ? [...form.roles, r]
+                          : form.roles.filter((item) => item !== r);
+                        setForm({ ...form, roles: next });
+                      }}
+                    />
+                    {roleLabel(r)}
+                  </label>
+                );
+              })}
             </div>
+            <p className="mt-1.5 text-[11px] text-muted-foreground">{t('adminOnlyEmailNote')}</p>
           </div>
 
           {previewTabs.length > 0 && (
@@ -681,7 +713,9 @@ export function UsersPage() {
                     {t('revokeUserLinks')}
                   </Button>
                 )}
-                {canDelete && detailUser.id !== appData?.user.id && (
+                {canDelete &&
+                  detailUser.id !== appData?.user.id &&
+                  !isExclusiveAdminEmail(detailUser.email) && (
                   <Button
                     variant="danger"
                     disabled={busy}

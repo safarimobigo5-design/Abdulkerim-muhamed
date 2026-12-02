@@ -6,12 +6,15 @@ import {
   Radio,
   Users,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { LivePenCanvas, type LiveAnnotationStroke } from './LivePenCanvas.tsx';
 import { Card } from './ui.tsx';
 import { useI18n } from '../lib/i18n.tsx';
+import { useHostBroadcastEchoGuard } from '../lib/liveHostGuard.ts';
+import { LiveSocketClient, type LiveWsIncomingMessage } from '../lib/liveSocket.ts';
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
@@ -151,6 +154,11 @@ export function PublicLivePlayer({
   const [needsUnmute, setNeedsUnmute] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [initialLoaded, setInitialLoaded] = useState(false);
+  const hostInBrowser = useHostBroadcastEchoGuard();
+  const [allowEchoPreview, setAllowEchoPreview] = useState(false);
+  const viewerEchoGuarded = hostInBrowser && !allowEchoPreview;
+  const viewerEchoGuardedRef = useRef(viewerEchoGuarded);
+  viewerEchoGuardedRef.current = viewerEchoGuarded;
 
   const guestIdRef = useRef(
     `guest-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
@@ -173,6 +181,13 @@ export function PublicLivePlayer({
   const universalAudioCtxRef = useRef<AudioContext | null>(null);
   const universalNextPlayTimeRef = useRef(0);
   const lastAnnRevRef = useRef(-1);
+  const viewerWsRef = useRef<LiveSocketClient | null>(null);
+  const viewerRelayPushCbRef = useRef<
+    ((msg: Extract<LiveWsIncomingMessage, { type: 'relay-chunk' }>) => void) | null
+  >(null);
+  const viewerAvPushCbRef = useRef<
+    ((msg: Extract<LiveWsIncomingMessage, { type: 'av-frame' }>) => void) | null
+  >(null);
 
   const resolvedEmbed = resolveEmbedPlayer(streamMeta.is_live ? streamMeta.embed_url : undefined);
   const isLive = streamMeta.is_live;
@@ -240,6 +255,7 @@ export function PublicLivePlayer({
   }, []);
 
   const handleUnmuteViewer = useCallback(() => {
+    if (viewerEchoGuardedRef.current) return;
     const el = remoteVideoRef.current;
     if (el) {
       el.muted = false;
@@ -255,7 +271,7 @@ export function PublicLivePlayer({
 
   // Automatically unlock audio on the user's very first tap, click, or keypress anywhere on screen
   useEffect(() => {
-    if (!needsUnmute) return;
+    if (!needsUnmute || viewerEchoGuarded) return;
     const unlockOnFirstGesture = () => {
       handleUnmuteViewer();
     };
@@ -269,7 +285,7 @@ export function PublicLivePlayer({
       window.removeEventListener('click', unlockOnFirstGesture, { capture: true });
       window.removeEventListener('keydown', unlockOnFirstGesture, { capture: true });
     };
-  }, [handleUnmuteViewer, needsUnmute]);
+  }, [handleUnmuteViewer, needsUnmute, viewerEchoGuarded]);
 
   useEffect(() => {
     let cancelled = false;
@@ -289,14 +305,15 @@ export function PublicLivePlayer({
   const syncRemoteVideoAttachment = useCallback(
     (el: HTMLVideoElement | null) => {
       if (!el) return;
+      const echoGuard = viewerEchoGuardedRef.current;
       if (remoteStream) {
         const mediaKey = `webrtc:${remoteStream.id}`;
         if (el.srcObject !== remoteStream || lastAttachedMediaKeyRef.current !== mediaKey) {
           el.removeAttribute('src');
           el.srcObject = remoteStream;
           lastAttachedMediaKeyRef.current = mediaKey;
-          el.muted = false;
-          el.volume = 1;
+          el.muted = echoGuard;
+          el.volume = echoGuard ? 0 : 1;
           try {
             el.playbackRate = playbackSpeed;
           } catch {
@@ -307,7 +324,7 @@ export function PublicLivePlayer({
             .catch(() => {
               el.muted = true;
               el.play().catch(() => {});
-              setNeedsUnmute(true);
+              setNeedsUnmute(!echoGuard);
             });
         }
       } else if (relayUrl) {
@@ -316,8 +333,8 @@ export function PublicLivePlayer({
           if (el.srcObject) el.srcObject = null;
           el.src = relayUrl;
           lastAttachedMediaKeyRef.current = mediaKey;
-          el.muted = false;
-          el.volume = 1;
+          el.muted = echoGuard;
+          el.volume = echoGuard ? 0 : 1;
           try {
             el.playbackRate = playbackSpeed;
           } catch {
@@ -328,7 +345,7 @@ export function PublicLivePlayer({
             .catch(() => {
               el.muted = true;
               el.play().catch(() => {});
-              setNeedsUnmute(true);
+              setNeedsUnmute(!echoGuard);
             });
         }
       } else {
@@ -339,6 +356,19 @@ export function PublicLivePlayer({
     },
     [playbackSpeed, relayUrl, remoteStream]
   );
+
+  useEffect(() => {
+    const el = remoteVideoRef.current;
+    if (!el) return;
+    if (viewerEchoGuarded) {
+      el.muted = true;
+      el.volume = 0;
+      setNeedsUnmute(false);
+    } else if (remoteStream || relayUrl) {
+      el.muted = false;
+      el.volume = 1;
+    }
+  }, [relayUrl, remoteStream, viewerEchoGuarded]);
 
   const attachRemoteVideoRef = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -399,6 +429,19 @@ export function PublicLivePlayer({
     };
 
     const sendPublicSignal = async (type: 'viewer-join' | 'answer' | 'ice', payload?: unknown) => {
+      const ws = viewerWsRef.current;
+      if (
+        ws &&
+        ws.isOpen() &&
+        ws.send({
+          type: 'signal',
+          toId: 'host',
+          signalType: type,
+          ...(payload !== undefined ? { payload } : {}),
+        })
+      ) {
+        return;
+      }
       await fetch('/api/live/public/signal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -619,15 +662,15 @@ export function PublicLivePlayer({
           Boolean(pc) &&
           !hasLiveWebRtc &&
           viewerPcCreatedAtRef.current > 0 &&
-          now - viewerPcCreatedAtRef.current > 7000;
+          now - viewerPcCreatedAtRef.current > 4500;
         const pcDisconnected =
           Boolean(pc) &&
           viewerDisconnectedAtRef.current > 0 &&
-          now - viewerDisconnectedAtRef.current > 3500;
+          now - viewerDisconnectedAtRef.current > 2500;
         const joinTimedOut =
           viewerJoinedRef.current &&
           !viewerPcRef.current &&
-          now - viewerJoinedAtRef.current > 4000;
+          now - viewerJoinedAtRef.current > 3000;
 
         if (pcStalled || pcDisconnected) {
           cleanupViewerPeer();
@@ -647,7 +690,7 @@ export function PublicLivePlayer({
         if (hasLiveWebRtc) {
           stopViewerRelay();
           stopUniversalRelay();
-        } else if (now - viewerWaitingSinceRef.current > 1000) {
+        } else if (now - viewerWaitingSinceRef.current > 300) {
           const canUseMse = Boolean(
             res.relayAvailable &&
               res.relaySessionId &&
@@ -669,13 +712,103 @@ export function PublicLivePlayer({
       }
     };
 
+    const wsClient = new LiveSocketClient({
+      peerId: guestId,
+      onMessage: (msg) => {
+        if (cancelled) return;
+        if (msg.type === 'signal' && msg.signal) {
+          void handleSignal(msg.signal as PublicSignalMsg).catch(() => {});
+        } else if (msg.type === 'host-state') {
+          if (!msg.hostActive) {
+            stopViewerRelay();
+            stopUniversalRelay();
+            cleanupViewerPeer();
+            mseFailedRef.current = false;
+            viewerWaitingSinceRef.current = 0;
+            viewerHostSessionRef.current = '';
+            setHostActive(false);
+            return;
+          }
+          if (
+            msg.sessionId &&
+            viewerHostSessionRef.current &&
+            viewerHostSessionRef.current !== msg.sessionId
+          ) {
+            stopViewerRelay();
+            stopUniversalRelay();
+            cleanupViewerPeer();
+            mseFailedRef.current = false;
+            viewerWaitingSinceRef.current = Date.now();
+          }
+          if (msg.sessionId) viewerHostSessionRef.current = msg.sessionId;
+          if (!viewerWaitingSinceRef.current) viewerWaitingSinceRef.current = Date.now();
+          setInitialLoaded(true);
+          setStreamMeta((prev) => ({ ...prev, is_live: true }));
+          setHostActive(true);
+          if (msg.mode) setHostMode(msg.mode);
+          if (msg.hostName !== undefined) setHostName(msg.hostName);
+          if (typeof msg.hostMicMuted === 'boolean') setHostMicMutedRemote(msg.hostMicMuted);
+          if (!viewerJoinedRef.current) {
+            viewerJoinedRef.current = true;
+            viewerJoinedAtRef.current = Date.now();
+            void sendPublicSignal('viewer-join').catch(() => {
+              viewerJoinedRef.current = false;
+              viewerJoinedAtRef.current = 0;
+            });
+          }
+        } else if (msg.type === 'annotations') {
+          if (
+            typeof msg.revision === 'number' &&
+            msg.revision !== lastAnnRevRef.current &&
+            Array.isArray(msg.annotations)
+          ) {
+            lastAnnRevRef.current = msg.revision;
+            setAnnotations(msg.annotations);
+          }
+        } else if (msg.type === 'relay-chunk') {
+          if (!isPcFlowingMedia(viewerPcRef.current, viewerRemoteStreamRef.current)) {
+            setRelayPollInfo((prev) =>
+              prev.available && prev.sessionId === msg.sessionId && prev.epoch === msg.epoch
+                ? prev
+                : {
+                    available: true,
+                    sessionId: msg.sessionId,
+                    mimeType: msg.mimeType,
+                    epoch: msg.epoch,
+                  }
+            );
+            if (
+              typeof MediaSource !== 'undefined' &&
+              MediaSource.isTypeSupported(msg.mimeType) &&
+              !mseFailedRef.current
+            ) {
+              setRelayActive(true);
+              setUniversalActive(false);
+            }
+          }
+          viewerRelayPushCbRef.current?.(msg);
+        } else if (msg.type === 'av-frame') {
+          viewerAvPushCbRef.current?.(msg);
+        }
+      },
+    });
+    viewerWsRef.current = wsClient;
+
     void tick();
+    let lastTickAt = Date.now();
     const timer = window.setInterval(() => {
-      void tick();
-    }, 900);
+      const now = Date.now();
+      const intervalMs = wsClient.isOpen() ? 3500 : 450;
+      if (now - lastTickAt >= intervalMs) {
+        lastTickAt = now;
+        void tick();
+      }
+    }, 450);
 
     return () => {
       cancelled = true;
+      viewerWsRef.current = null;
+      wsClient.close();
       window.clearInterval(timer);
     };
   }, [cleanupViewerPeer, stopUniversalRelay, stopViewerRelay]);
@@ -743,20 +876,33 @@ export function PublicLivePlayer({
       const lastIdx = el.buffered.length - 1;
       const start = el.buffered.start(lastIdx);
       const end = el.buffered.end(lastIdx);
-      if (el.currentTime < start - 0.1 || end - el.currentTime > 6) {
+      const behind = end - el.currentTime;
+      if (el.currentTime < start - 0.1 || behind > 0.9) {
         try {
-          el.currentTime = Math.max(start, end - 1.2);
+          el.currentTime = Math.max(start, end - 0.12);
+          el.playbackRate = playbackSpeed;
+        } catch {
+          // ignore
+        }
+      } else if (playbackSpeed === 1) {
+        try {
+          el.playbackRate = behind > 0.35 ? 1.08 : 1;
         } catch {
           // ignore
         }
       }
       if (el.paused) {
+        const echoGuard = viewerEchoGuardedRef.current;
+        if (echoGuard) {
+          el.muted = true;
+          el.volume = 0;
+        }
         el.play()
-          .then(() => setNeedsUnmute(el.muted))
+          .then(() => setNeedsUnmute(!echoGuard && el.muted))
           .catch(() => {
             el.muted = true;
             el.play().catch(() => {});
-            setNeedsUnmute(true);
+            setNeedsUnmute(!echoGuard);
           });
       }
     };
@@ -776,6 +922,29 @@ export function PublicLivePlayer({
         setUniversalActive(true);
       }
     });
+
+    viewerRelayPushCbRef.current = (msg) => {
+      if (cancelled || msg.sessionId !== sessionId) return;
+      if (typeof msg.epoch === 'number') {
+        if (activeEpoch >= 0 && msg.epoch !== activeEpoch) {
+          setMseRestartNonce((n) => n + 1);
+          return;
+        }
+        activeEpoch = msg.epoch;
+      }
+      if (!initLoaded && msg.initB64) {
+        appendQueue.push(decodeBase64Bytes(msg.initB64));
+        initLoaded = true;
+      }
+      if (msg.seq === 0 && afterSeq < 0) {
+        afterSeq = 0;
+      }
+      if (msg.b64 && msg.seq > afterSeq) {
+        appendQueue.push(decodeBase64Bytes(msg.b64));
+        afterSeq = msg.seq;
+      }
+      flushQueue();
+    };
 
     const pullLoop = async () => {
       if (cancelled) return;
@@ -819,7 +988,7 @@ export function PublicLivePlayer({
 
         const el = remoteVideoRef.current;
         if (
-          Date.now() - mseStartedAt > 3000 &&
+          Date.now() - mseStartedAt > 1800 &&
           (!el || !el.buffered || el.buffered.length === 0)
         ) {
           mseFailedRef.current = true;
@@ -832,12 +1001,30 @@ export function PublicLivePlayer({
     };
 
     void pullLoop();
+    let lastPullAt = Date.now();
     const timer = window.setInterval(() => {
-      void pullLoop();
-    }, 850);
+      if (cancelled) return;
+      const el = remoteVideoRef.current;
+      if (
+        Date.now() - mseStartedAt > 1800 &&
+        (!el || !el.buffered || el.buffered.length === 0)
+      ) {
+        mseFailedRef.current = true;
+        stopViewerRelay();
+        setUniversalActive(true);
+        return;
+      }
+      const wsOpen = Boolean(viewerWsRef.current?.isOpen());
+      const intervalMs = wsOpen && initLoaded ? 3500 : 400;
+      if (Date.now() - lastPullAt >= intervalMs) {
+        lastPullAt = Date.now();
+        void pullLoop();
+      }
+    }, 350);
 
     return () => {
       cancelled = true;
+      viewerRelayPushCbRef.current = null;
       window.clearInterval(timer);
       if (viewerRelayUrlRef.current === objectUrl) {
         try {
@@ -888,23 +1075,26 @@ export function PublicLivePlayer({
     }
     const audioCtx = universalAudioCtxRef.current;
     if (audioCtx) {
-      universalNextPlayTimeRef.current = audioCtx.currentTime + 0.06;
-      if (audioCtx.state === 'suspended') {
+      universalNextPlayTimeRef.current = audioCtx.currentTime + 0.03;
+      if (!viewerEchoGuardedRef.current && audioCtx.state === 'suspended') {
         void audioCtx
           .resume()
           .then(() => {
             if (!cancelled && audioCtx.state === 'running') setNeedsUnmute(false);
           })
           .catch(() => {
-            if (!cancelled) setNeedsUnmute(true);
+            if (!cancelled && !viewerEchoGuardedRef.current) setNeedsUnmute(true);
           });
         window.setTimeout(() => {
-          if (!cancelled && audioCtx.state === 'suspended') setNeedsUnmute(true);
+          if (!cancelled && !viewerEchoGuardedRef.current && audioCtx.state === 'suspended') {
+            setNeedsUnmute(true);
+          }
         }, 200);
       }
     }
 
     const schedulePcmChunk = (b64: string, sampleRate: number) => {
+      if (viewerEchoGuardedRef.current) return;
       const ctx = universalAudioCtxRef.current;
       if (!ctx || cancelled) return;
       try {
@@ -926,10 +1116,10 @@ export function PublicLivePlayer({
         }
         const nowTime = ctx.currentTime;
         if (
-          universalNextPlayTimeRef.current < nowTime + 0.02 ||
-          universalNextPlayTimeRef.current - nowTime > 1.4
+          universalNextPlayTimeRef.current < nowTime + 0.015 ||
+          universalNextPlayTimeRef.current - nowTime > 0.3
         ) {
-          universalNextPlayTimeRef.current = nowTime + 0.06;
+          universalNextPlayTimeRef.current = nowTime + 0.03;
         }
         const srcNode = ctx.createBufferSource();
         srcNode.buffer = audioBuf;
@@ -938,6 +1128,29 @@ export function PublicLivePlayer({
         universalNextPlayTimeRef.current += audioBuf.duration;
       } catch {
         // ignore
+      }
+    };
+
+    viewerAvPushCbRef.current = (msg) => {
+      if (cancelled) return;
+      if (msg.sessionId && msg.sessionId !== activeSession) {
+        activeSession = msg.sessionId;
+        afterFrameSeq = 0;
+        afterAudioSeq = -1;
+      }
+      if (typeof msg.frameSeq === 'number' && msg.frameSeq > afterFrameSeq) {
+        afterFrameSeq = msg.frameSeq;
+      }
+      if (msg.frameB64 && /^[A-Za-z0-9+/=]+$/.test(msg.frameB64)) {
+        const safeMime =
+          msg.frameMime === 'image/webp' || msg.frameMime === 'image/png'
+            ? msg.frameMime
+            : 'image/jpeg';
+        setUniversalFrameUrl(`data:${safeMime};base64,${msg.frameB64}`);
+      }
+      if (msg.audioChunk && msg.audioChunk.seq > afterAudioSeq) {
+        afterAudioSeq = msg.audioChunk.seq;
+        schedulePcmChunk(msg.audioChunk.b64, msg.audioChunk.sampleRate);
       }
     };
 
@@ -991,13 +1204,32 @@ export function PublicLivePlayer({
       }
     };
 
+    viewerWsRef.current?.send({ type: 'av-subscribe' });
     void pullAvLoop();
+    let lastSubAt = Date.now();
+    let lastPullAt = Date.now();
     const timer = window.setInterval(() => {
-      void pullAvLoop();
-    }, 320);
+      if (cancelled) return;
+      const now = Date.now();
+      const ws = viewerWsRef.current;
+      if (ws && ws.isOpen()) {
+        if (now - lastSubAt >= 8000) {
+          lastSubAt = now;
+          ws.send({ type: 'av-subscribe' });
+        }
+        if (now - lastPullAt >= 3500) {
+          lastPullAt = now;
+          void pullAvLoop();
+        }
+      } else if (now - lastPullAt >= 160) {
+        lastPullAt = now;
+        void pullAvLoop();
+      }
+    }, 160);
 
     return () => {
       cancelled = true;
+      viewerAvPushCbRef.current = null;
       window.clearInterval(timer);
       setUniversalFrameUrl(null);
       universalNextPlayTimeRef.current = 0;
@@ -1126,7 +1358,7 @@ export function PublicLivePlayer({
                 </span>
               )}
             </div>
-            {needsUnmute && (
+            {needsUnmute && !viewerEchoGuarded && (
               <button
                 type="button"
                 onClick={handleUnmuteViewer}
@@ -1137,6 +1369,29 @@ export function PublicLivePlayer({
               </button>
             )}
           </div>
+          {viewerEchoGuarded && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+                <VolumeX className="size-4 shrink-0" />
+                {t('hostSelfMutedEchoNotice')}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAllowEchoPreview(true);
+                  const el = remoteVideoRef.current;
+                  if (el) {
+                    el.muted = false;
+                    el.volume = 1;
+                    el.play().catch(() => {});
+                  }
+                }}
+                className="rounded-lg border border-amber-600/35 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+              >
+                {t('unmutePreviewBtn')}
+              </button>
+            </div>
+          )}
           {(remoteStream || relayUrl) && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/30 px-4 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">

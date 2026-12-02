@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch } from '../components/ui.tsx';
 import { apiFetch, useToast } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
+import { EXCLUSIVE_ADMIN_EMAIL } from '../shared/roles.ts';
 
 export function SetupPage() {
   const { t } = useI18n();
@@ -30,7 +31,8 @@ export function SetupPage() {
       setDone(true);
       toast.success(t('setupDone'));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      const code = err instanceof Error ? err.message : String(err);
+      toast.error(code === 'ADMIN_EMAIL_RESTRICTED' ? t('adminEmailRestrictedError') : code);
     } finally {
       setBusy(false);
     }
@@ -80,9 +82,11 @@ export function SetupPage() {
                 <Input
                   type="email"
                   required
+                  placeholder={EXCLUSIVE_ADMIN_EMAIL}
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                 />
+                <p className="mt-1 text-xs text-muted-foreground">{t('adminOnlyEmailNote')}</p>
               </Field>
               <Field label={t('password')}>
                 <Input

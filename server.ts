@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
+import { WebSocket, WebSocketServer } from 'ws';
 import { analyzeStudentNotes, prioritizeFollowupCases } from './server/ai.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
@@ -14,7 +15,14 @@ import {
   resolvePublicPortalOrigin,
   toPublicOrigin,
 } from './src/shared/publicUrl.ts';
-import { isValidRole, perms, submissionTarget } from './src/shared/roles.ts';
+import {
+  EXCLUSIVE_ADMIN_EMAIL,
+  isAdminOrOwnerRole,
+  isExclusiveAdminEmail,
+  isValidRole,
+  perms,
+  submissionTarget,
+} from './src/shared/roles.ts';
 import type {
   AccountRecord,
   BlogPost,
@@ -279,9 +287,20 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
       res.status(403).json({ error: 'Role access denied' });
       return;
     }
+    if (isAdminOrOwnerRole(requestedRole) && !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
     req.activeRole = requestedRole;
   } else {
-    req.activeRole = user.roles[0];
+    const fallbackRole =
+      user.roles.find((r) => !isAdminOrOwnerRole(r) || isExclusiveAdminEmail(user.email)) ??
+      user.roles[0];
+    if (isAdminOrOwnerRole(fallbackRole) && !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    req.activeRole = fallbackRole;
   }
   req.authUser = user;
   next();
@@ -565,13 +584,87 @@ function computeJwkFingerprint(pub: JsonWebKey): string {
   return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
 }
 
+interface WsLiveClient {
+  ws: WebSocket;
+  peerId: string;
+  userId: string;
+  name: string;
+  role: Role;
+  isHost: boolean;
+  isPublic: boolean;
+  avSubscribed: boolean;
+  lastRelayEpoch: number;
+}
+
+const wsLiveClients = new Map<WebSocket, WsLiveClient>();
+const wsLiveByPeerId = new Map<string, Set<WebSocket>>();
+
+function sendWsJson(ws: WebSocket, data: unknown): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    ws.send(JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function broadcastToLiveViewers(data: unknown, opts?: { avOnly?: boolean }): void {
+  for (const client of wsLiveClients.values()) {
+    if (client.isHost) continue;
+    if (opts?.avOnly && !client.avSubscribed) continue;
+    sendWsJson(client.ws, data);
+  }
+}
+
+function notifyHostAvDemand(): void {
+  const hostSockets = wsLiveByPeerId.get('host');
+  if (!hostSockets) return;
+  for (const sock of hostSockets) {
+    sendWsJson(sock, { type: 'av-demand', requested: true });
+  }
+}
+
+function pushRelayChunkToWsViewers(sessionId: string, seq: number, chunkBuf: Buffer): void {
+  const chunkB64 = chunkBuf.toString('base64');
+  const initB64 = liveRelay.initChunk ? liveRelay.initChunk.toString('base64') : '';
+  for (const client of wsLiveClients.values()) {
+    if (client.isHost) continue;
+    const needsInit = seq === 0 || client.lastRelayEpoch !== liveRelay.epoch;
+    if (needsInit && !initB64) continue;
+    client.lastRelayEpoch = liveRelay.epoch;
+    sendWsJson(client.ws, {
+      type: 'relay-chunk',
+      sessionId,
+      epoch: liveRelay.epoch,
+      mimeType: liveRelay.mimeType,
+      seq,
+      ...(needsInit ? { initB64 } : {}),
+      ...(seq > 0 ? { b64: chunkB64 } : {}),
+    });
+  }
+}
+
 function enqueueLiveSignal(toId: string, msg: Omit<LiveSignalMsg, 'id' | 'ts'>): void {
-  const list = liveSignals.get(toId) ?? [];
-  list.push({
+  const full: LiveSignalMsg = {
     ...msg,
     id: makeId('sig'),
     ts: Date.now(),
-  });
+  };
+  const targetSockets = wsLiveByPeerId.get(toId);
+  let deliveredOverWs = 0;
+  if (targetSockets && targetSockets.size > 0) {
+    for (const sock of targetSockets) {
+      if (sendWsJson(sock, { type: 'signal', signal: full })) {
+        deliveredOverWs += 1;
+      }
+    }
+  }
+  if (deliveredOverWs > 0) {
+    return;
+  }
+  const list = liveSignals.get(toId) ?? [];
+  list.push(full);
   if (list.length > 200) list.splice(0, list.length - 200);
   liveSignals.set(toId, list);
 }
@@ -586,6 +679,7 @@ function stopNativeBroadcast(): void {
       });
     }
   }
+  broadcastToLiveViewers({ type: 'host-state', hostActive: false, sessionId: '' });
   liveBroadcast.active = false;
   liveBroadcast.sessionId = '';
   liveBroadcast.hostUserId = '';
@@ -1057,8 +1151,7 @@ async function startServer() {
     for (const acc of db.accounts) {
       if (!acc.is_active) continue;
       for (const r of acc.roles) {
-        if (r === 'student') continue;
-        if (db.adminFooterLocked && (r === 'admin' || r === 'owner')) continue;
+        if (r === 'student' || isAdminOrOwnerRole(r)) continue;
         if (!byRole[r]) {
           byRole[r] = { email: acc.email, full_name: acc.full_name };
         }
@@ -1078,14 +1171,18 @@ async function startServer() {
       res.status(400).json({ error: 'Valid name, email, and password (8+ chars) required' });
       return;
     }
+    if (!isExclusiveAdminEmail(email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
     const admin: AccountRecord = {
       id: makeId('u'),
-      email: email.trim().toLowerCase(),
+      email: EXCLUSIVE_ADMIN_EMAIL,
       password: hashPassword(password),
       full_name: fullName.trim(),
       phone: '',
       is_active: true,
-      roles: ['admin'],
+      roles: ['owner', 'admin'],
       created_at: new Date().toISOString(),
     };
     db.accounts.push(admin);
@@ -1107,6 +1204,10 @@ async function startServer() {
     }
     const db = loadDb();
     const cleanEmail = (email ?? '').trim().toLowerCase();
+    if (isAdminOrOwnerRole(role) && !isExclusiveAdminEmail(cleanEmail)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
     const account = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
     const pwCheck =
       account && typeof password === 'string'
@@ -1136,7 +1237,7 @@ async function startServer() {
       if (s.userId === account.id && s.role === role) delete db.sessions[k];
     }
     db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
-    if (account.email.toLowerCase() === 'abuanes0935@gmail.com' && (role === 'admin' || role === 'owner')) {
+    if (isExclusiveAdminEmail(account.email) && isAdminOrOwnerRole(role)) {
       db.adminFooterLocked = true;
     }
     activateLiveStreamForManager(db, account, role);
@@ -1200,6 +1301,10 @@ async function startServer() {
 
     if (!resolvedRole || !account.roles.includes(resolvedRole)) {
       res.status(401).json({ error: 'LINK_INVALID' });
+      return;
+    }
+    if (isAdminOrOwnerRole(resolvedRole) && !isExclusiveAdminEmail(account.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
       return;
     }
     if (requireStudentOnly && resolvedRole !== 'student') {
@@ -1276,7 +1381,11 @@ async function startServer() {
       const cleanEmail = fbUser.email;
       const db = loadDb();
       let account = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
-      const isAppOwnerEmail = cleanEmail === 'abuanes0935@gmail.com';
+      const isAppOwnerEmail = isExclusiveAdminEmail(cleanEmail);
+      if (isAdminOrOwnerRole(role) && !isAppOwnerEmail) {
+        res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+        return;
+      }
 
       if (!account) {
         if (!isAppOwnerEmail) {
@@ -1749,6 +1858,10 @@ async function startServer() {
       return;
     }
     const cleanEmail = email.trim().toLowerCase();
+    if (validRoles.some((r) => isAdminOrOwnerRole(r)) && !isExclusiveAdminEmail(cleanEmail)) {
+      res.status(400).json({ error: `Admin/Owner role is restricted exclusively to ${EXCLUSIVE_ADMIN_EMAIL}` });
+      return;
+    }
     if (db.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
       res.status(400).json({ error: 'An account with this email already exists' });
       return;
@@ -1805,6 +1918,10 @@ async function startServer() {
     if (is_active !== undefined) acc.is_active = Boolean(is_active);
     if (roles && roles.length > 0) {
       const validRoles = roles.filter((r): r is Role => isValidRole(r));
+      if (validRoles.some((r) => isAdminOrOwnerRole(r)) && !isExclusiveAdminEmail(acc.email)) {
+        res.status(400).json({ error: `Admin/Owner role is restricted exclusively to ${EXCLUSIVE_ADMIN_EMAIL}` });
+        return;
+      }
       if (validRoles.length > 0) acc.roles = validRoles;
     }
     if (password && password.length >= 8) acc.password = hashPassword(password);
@@ -1833,7 +1950,7 @@ async function startServer() {
       res.status(404).json({ error: 'Account not found' });
       return;
     }
-    if (acc.id === req.authUser!.id) {
+    if (acc.id === req.authUser!.id || isExclusiveAdminEmail(acc.email)) {
       res.status(400).json({ error: 'CANNOT_DELETE_SELF' });
       return;
     }
@@ -1878,6 +1995,10 @@ async function startServer() {
         : defaultRole;
     if (!targetRole) {
       res.status(400).json({ error: 'Account has no assigned role' });
+      return;
+    }
+    if (isAdminOrOwnerRole(targetRole) && !isExclusiveAdminEmail(acc.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
       return;
     }
     if (targetRole === 'student' && acc.student_id) {
@@ -4926,6 +5047,17 @@ async function startServer() {
         });
         saveDb();
       }
+      broadcastToLiveViewers({
+        type: 'host-state',
+        hostActive: true,
+        sessionId: liveBroadcast.sessionId,
+        mode: liveBroadcast.mode,
+        hostName: liveBroadcast.hostName,
+        hostPubKey: liveBroadcast.hostPubKey,
+        hostFingerprint: liveBroadcast.hostFingerprint,
+        hostMicMuted: liveBroadcast.hostMicMuted,
+        startedAt: liveBroadcast.startedAt,
+      });
     } else {
       stopNativeBroadcast();
     }
@@ -4987,10 +5119,11 @@ async function startServer() {
       }
       if (seq > 0) {
         liveRelay.chunks.push({ seq, data: bodyBuf, ts: Date.now() });
-        if (liveRelay.chunks.length > 24) {
-          liveRelay.chunks.splice(0, liveRelay.chunks.length - 24);
+        if (liveRelay.chunks.length > 12) {
+          liveRelay.chunks.splice(0, liveRelay.chunks.length - 12);
         }
       }
+      pushRelayChunkToWsViewers(sessionId, seq, bodyBuf);
       res.json({ ok: true, seq, epoch: liveRelay.epoch, buffered: liveRelay.chunks.length });
     }
   );
@@ -5038,7 +5171,7 @@ async function startServer() {
       if (liveRelay.chunks.length > 3 && Date.now() - liveRelay.lastResetAt > 4000) {
         liveRelay.needKeyframe = true;
       }
-      const tailChunks = liveRelay.chunks.slice(-4).map((c) => ({
+      const tailChunks = liveRelay.chunks.slice(-1).map((c) => ({
         seq: c.seq,
         b64: c.data.toString('base64'),
       }));
@@ -5136,10 +5269,36 @@ async function startServer() {
           b64: audioPcmB64,
           ts: Date.now(),
         });
-        if (liveUniversalRelay.audioChunks.length > 24) {
-          liveUniversalRelay.audioChunks.splice(0, liveUniversalRelay.audioChunks.length - 24);
+        if (liveUniversalRelay.audioChunks.length > 10) {
+          liveUniversalRelay.audioChunks.splice(0, liveUniversalRelay.audioChunks.length - 10);
         }
       }
+
+      const latestAudio =
+        typeof audioPcmB64 === 'string' && audioPcmB64.length > 0
+          ? liveUniversalRelay.audioChunks[liveUniversalRelay.audioChunks.length - 1]
+          : undefined;
+      broadcastToLiveViewers(
+        {
+          type: 'av-frame',
+          sessionId: sid,
+          mode: liveBroadcast.mode,
+          frameSeq: liveUniversalRelay.frameSeq,
+          frameMime: liveUniversalRelay.frameMime,
+          ...(typeof frameB64 === 'string' && frameB64.length > 0 ? { frameB64 } : {}),
+          latestAudioSeq: liveUniversalRelay.audioSeq,
+          ...(latestAudio
+            ? {
+                audioChunk: {
+                  seq: latestAudio.seq,
+                  sampleRate: latestAudio.sampleRate,
+                  b64: latestAudio.b64,
+                },
+              }
+            : {}),
+        },
+        { avOnly: true }
+      );
 
       res.json({
         ok: true,
@@ -5177,6 +5336,7 @@ async function startServer() {
       });
     }
     liveUniversalRelay.requestedUntil = Date.now() + 12_000;
+    notifyHostAvDemand();
     const reqSession = String(req.query.sessionId ?? '').trim();
     const afterFrameSeq = Number(req.query.afterFrameSeq ?? 0);
     const afterAudioSeq = Number(req.query.afterAudioSeq ?? -1);
@@ -5189,7 +5349,7 @@ async function startServer() {
       isFreshSession || !Number.isFinite(afterAudioSeq) || afterAudioSeq < 0;
     const audioChunks = (
       isFreshAudio
-        ? liveUniversalRelay.audioChunks.slice(-4)
+        ? liveUniversalRelay.audioChunks.slice(-1)
         : liveUniversalRelay.audioChunks.filter((c) => c.seq > afterAudioSeq)
     ).map((c) => ({ seq: c.seq, sampleRate: c.sampleRate, b64: c.b64 }));
 
@@ -5250,6 +5410,11 @@ async function startServer() {
         }
       }
     }
+    broadcastToLiveViewers({
+      type: 'annotations',
+      revision: liveAnnotationRev,
+      annotations: liveAnnotations,
+    });
     res.json({
       ok: true,
       revision: liveAnnotationRev,
@@ -5582,6 +5747,7 @@ async function startServer() {
     res.json({
       signals,
       hostActive: liveBroadcast.active,
+      isSelfHost: liveBroadcast.active && user.id === liveBroadcast.hostUserId,
       sessionId: liveBroadcast.sessionId,
       hostName: liveBroadcast.hostName,
       hostPubKey: liveBroadcast.hostPubKey,
@@ -5778,7 +5944,7 @@ async function startServer() {
       if (liveRelay.chunks.length > 3 && Date.now() - liveRelay.lastResetAt > 4000) {
         liveRelay.needKeyframe = true;
       }
-      const tailChunks = liveRelay.chunks.slice(-4).map((c) => ({
+      const tailChunks = liveRelay.chunks.slice(-1).map((c) => ({
         seq: c.seq,
         b64: c.data.toString('base64'),
       }));
@@ -5836,6 +6002,7 @@ async function startServer() {
       });
     }
     liveUniversalRelay.requestedUntil = Date.now() + 12_000;
+    notifyHostAvDemand();
     const reqSession = String(req.query.sessionId ?? '').trim();
     const afterFrameSeq = Number(req.query.afterFrameSeq ?? 0);
     const afterAudioSeq = Number(req.query.afterAudioSeq ?? -1);
@@ -5848,7 +6015,7 @@ async function startServer() {
       isFreshSession || !Number.isFinite(afterAudioSeq) || afterAudioSeq < 0;
     const audioChunks = (
       isFreshAudio
-        ? liveUniversalRelay.audioChunks.slice(-4)
+        ? liveUniversalRelay.audioChunks.slice(-1)
         : liveUniversalRelay.audioChunks.filter((c) => c.seq > afterAudioSeq)
     ).map((c) => ({ seq: c.seq, sampleRate: c.sampleRate, b64: c.b64 }));
 
@@ -6782,6 +6949,318 @@ async function startServer() {
 
   const port = Number(process.env.PORT || 3000);
   const httpServer = http.createServer(app);
+
+  const wssLive = new WebSocketServer({
+    noServer: true,
+    maxPayload: 2 * 1024 * 1024,
+  });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (reqUrl.pathname !== '/ws/live') {
+        return;
+      }
+      wssLive.handleUpgrade(req, socket, head, (ws) => {
+        wssLive.emit('connection', ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wssLive.on('connection', (ws, req) => {
+    const reqUrl = new URL(req.url || '/ws/live', `http://${req.headers.host || 'localhost'}`);
+    const token = (reqUrl.searchParams.get('token') ?? '').trim();
+    const reqRoleParam = (reqUrl.searchParams.get('role') ?? '').trim();
+    const peerId = (reqUrl.searchParams.get('peerId') ?? '').trim();
+    const db = loadDb();
+
+    let client: WsLiveClient | null = null;
+    if (token) {
+      const sess = db.sessions[token];
+      const user = sess ? db.accounts.find((a) => a.id === sess.userId && a.is_active) : undefined;
+      if (!sess || !user) {
+        ws.close(1008, 'Unauthorized');
+        return;
+      }
+      const resolvedRole: Role =
+        isValidRole(reqRoleParam) && user.roles.includes(reqRoleParam)
+          ? reqRoleParam
+          : sess.role && user.roles.includes(sess.role)
+            ? sess.role
+            : user.roles[0];
+      if (isAdminOrOwnerRole(resolvedRole) && !isExclusiveAdminEmail(user.email)) {
+        ws.close(1008, 'Forbidden');
+        return;
+      }
+      const isHost = peerId === 'host';
+      if (isHost && !isLiveStreamManager(resolvedRole)) {
+        ws.close(1008, 'Forbidden');
+        return;
+      }
+      if (!peerId) {
+        ws.close(1008, 'Missing peerId');
+        return;
+      }
+      client = {
+        ws,
+        peerId,
+        userId: user.id,
+        name: user.full_name || user.email,
+        role: resolvedRole,
+        isHost,
+        isPublic: false,
+        avSubscribed: false,
+        lastRelayEpoch: -1,
+      };
+      if (!isHost) {
+        liveViewers.set(peerId, {
+          id: peerId,
+          userId: user.id,
+          name: client.name,
+          role: resolvedRole,
+          lastSeen: Date.now(),
+        });
+      }
+    } else if (isGuestPeerId(peerId)) {
+      client = {
+        ws,
+        peerId,
+        userId: peerId,
+        name: 'Guest Viewer',
+        role: 'student',
+        isHost: false,
+        isPublic: true,
+        avSubscribed: false,
+        lastRelayEpoch: -1,
+      };
+      liveViewers.set(peerId, {
+        id: peerId,
+        userId: peerId,
+        name: 'Guest Viewer',
+        role: 'student',
+        lastSeen: Date.now(),
+      });
+    } else {
+      ws.close(1008, 'Unauthorized');
+      return;
+    }
+
+    wsLiveClients.set(ws, client);
+    const peerSet = wsLiveByPeerId.get(client.peerId) ?? new Set<WebSocket>();
+    peerSet.add(ws);
+    wsLiveByPeerId.set(client.peerId, peerSet);
+
+    const queued = liveSignals.get(client.peerId) ?? [];
+    if (queued.length > 0) {
+      liveSignals.set(client.peerId, []);
+      for (const sig of queued) {
+        sendWsJson(ws, { type: 'signal', signal: sig });
+      }
+    }
+
+    if (!client.isHost && liveBroadcast.active) {
+      sendWsJson(ws, {
+        type: 'host-state',
+        hostActive: true,
+        sessionId: liveBroadcast.sessionId,
+        mode: liveBroadcast.mode,
+        hostName: liveBroadcast.hostName,
+        hostPubKey: liveBroadcast.hostPubKey,
+        hostFingerprint: liveBroadcast.hostFingerprint,
+        hostMicMuted: liveBroadcast.hostMicMuted,
+        startedAt: liveBroadcast.startedAt,
+      });
+    }
+
+    ws.on('message', (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8')) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (!client) return;
+
+      if (msg.type === 'ping') {
+        if (!client.isHost) {
+          const existing = liveViewers.get(client.peerId);
+          if (existing) existing.lastSeen = Date.now();
+        } else if (liveBroadcast.active) {
+          liveBroadcast.hostHeartbeat = Date.now();
+        }
+        sendWsJson(ws, { type: 'pong' });
+        return;
+      }
+
+      if (msg.type === 'av-subscribe' && !client.isHost) {
+        client.avSubscribed = true;
+        liveUniversalRelay.requestedUntil = Date.now() + 15_000;
+        notifyHostAvDemand();
+        return;
+      }
+
+      if (msg.type === 'signal') {
+        const toId = typeof msg.toId === 'string' ? msg.toId.trim() : '';
+        const sigType = typeof msg.signalType === 'string' ? (msg.signalType as LiveSignalMsg['type']) : undefined;
+        if (!toId || !sigType) return;
+
+        if (client.isHost) {
+          if (toId === 'host') return;
+          const cleanPub = isValidEcPublicJwk(msg.fromPubKey)
+            ? sanitizeEcPublicJwk(msg.fromPubKey)
+            : undefined;
+          enqueueLiveSignal(toId, {
+            fromId: 'host',
+            fromUserId: client.userId,
+            fromName: client.name,
+            fromPubKey: cleanPub,
+            type: sigType,
+            payload: msg.payload,
+          });
+        } else {
+          if (toId !== 'host') return;
+          if (client.isPublic && sigType !== 'viewer-join' && sigType !== 'answer' && sigType !== 'ice' && sigType !== 'viewer-leave') {
+            return;
+          }
+          const curDb = loadDb();
+          if (!curDb.liveStream.is_live || !liveBroadcast.active) return;
+          if ((sigType === 'stage-offer' || sigType === 'stage-ice') && !isViewerStageAllowed(client.userId)) {
+            return;
+          }
+          if (sigType === 'viewer-leave') {
+            liveViewers.delete(client.peerId);
+            liveSignals.delete(client.peerId);
+          } else {
+            liveViewers.set(client.peerId, {
+              id: client.peerId,
+              userId: client.userId,
+              name: client.name,
+              role: client.role,
+              lastSeen: Date.now(),
+            });
+          }
+          const cleanPub =
+            !client.isPublic && isValidEcPublicJwk(msg.fromPubKey)
+              ? sanitizeEcPublicJwk(msg.fromPubKey)
+              : undefined;
+          enqueueLiveSignal('host', {
+            fromId: client.peerId,
+            fromUserId: client.userId,
+            fromName: client.name,
+            fromPubKey: cleanPub,
+            type: sigType,
+            payload: msg.payload,
+          });
+        }
+        return;
+      }
+
+      if (msg.type === 'relay-chunk' && client.isHost) {
+        if (!liveBroadcast.active) return;
+        const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        const seq = Number(msg.seq);
+        const mimeType = typeof msg.mimeType === 'string' ? msg.mimeType.trim().slice(0, 120) : 'video/webm';
+        const b64 = typeof msg.b64 === 'string' ? msg.b64 : '';
+        if (!sessionId || sessionId !== liveBroadcast.sessionId || !Number.isInteger(seq) || seq < 0 || !b64) {
+          return;
+        }
+        const bodyBuf = Buffer.from(b64, 'base64');
+        if (bodyBuf.length === 0) return;
+        liveBroadcast.hostHeartbeat = Date.now();
+        if (liveRelay.sessionId !== sessionId || seq === 0) {
+          liveRelay.sessionId = sessionId;
+          liveRelay.mimeType = mimeType;
+          if (seq === 0) {
+            liveRelay.initChunk = bodyBuf;
+            liveRelay.chunks = [];
+            liveRelay.epoch += 1;
+            liveRelay.needKeyframe = false;
+            liveRelay.lastResetAt = Date.now();
+          }
+        }
+        if (seq > 0) {
+          liveRelay.chunks.push({ seq, data: bodyBuf, ts: Date.now() });
+          if (liveRelay.chunks.length > 12) {
+            liveRelay.chunks.splice(0, liveRelay.chunks.length - 12);
+          }
+        }
+        pushRelayChunkToWsViewers(sessionId, seq, bodyBuf);
+        return;
+      }
+
+      if (msg.type === 'av-push' && client.isHost) {
+        if (!liveBroadcast.active) return;
+        const sid = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        if (!sid || sid !== liveBroadcast.sessionId) return;
+        if (liveUniversalRelay.sessionId !== sid) {
+          liveUniversalRelay.sessionId = sid;
+          liveUniversalRelay.frameSeq = 0;
+          liveUniversalRelay.frameB64 = '';
+          liveUniversalRelay.frameMime = 'image/jpeg';
+          liveUniversalRelay.frameTs = 0;
+          liveUniversalRelay.audioSeq = 0;
+          liveUniversalRelay.audioChunks = [];
+        }
+        liveBroadcast.hostHeartbeat = Date.now();
+        const b64Regex = /^[A-Za-z0-9+/=]+$/;
+        const frameB64 = typeof msg.frameB64 === 'string' ? msg.frameB64 : '';
+        const frameMime = msg.frameMime === 'image/webp' || msg.frameMime === 'image/png' ? msg.frameMime : 'image/jpeg';
+        const audioPcmB64 = typeof msg.audioPcmB64 === 'string' ? msg.audioPcmB64 : '';
+        if (frameB64 && frameB64.length <= 400_000 && b64Regex.test(frameB64)) {
+          liveUniversalRelay.frameSeq += 1;
+          liveUniversalRelay.frameB64 = frameB64;
+          liveUniversalRelay.frameMime = frameMime;
+          liveUniversalRelay.frameTs = Date.now();
+        }
+        let latestAudio: { seq: number; sampleRate: number; b64: string } | undefined;
+        if (audioPcmB64 && audioPcmB64.length <= 140_000 && b64Regex.test(audioPcmB64)) {
+          const srNum = Number(msg.sampleRate);
+          const safeRate = Number.isFinite(srNum) && srNum >= 8000 && srNum <= 48000 ? Math.round(srNum) : 16000;
+          liveUniversalRelay.audioSeq += 1;
+          liveUniversalRelay.audioChunks.push({
+            seq: liveUniversalRelay.audioSeq,
+            sampleRate: safeRate,
+            b64: audioPcmB64,
+            ts: Date.now(),
+          });
+          if (liveUniversalRelay.audioChunks.length > 10) {
+            liveUniversalRelay.audioChunks.splice(0, liveUniversalRelay.audioChunks.length - 10);
+          }
+          latestAudio = {
+            seq: liveUniversalRelay.audioSeq,
+            sampleRate: safeRate,
+            b64: audioPcmB64,
+          };
+        }
+        broadcastToLiveViewers(
+          {
+            type: 'av-frame',
+            sessionId: sid,
+            mode: liveBroadcast.mode,
+            frameSeq: liveUniversalRelay.frameSeq,
+            frameMime: liveUniversalRelay.frameMime,
+            ...(frameB64 ? { frameB64 } : {}),
+            latestAudioSeq: liveUniversalRelay.audioSeq,
+            ...(latestAudio ? { audioChunk: latestAudio } : {}),
+          },
+          { avOnly: true }
+        );
+      }
+    });
+
+    ws.on('close', () => {
+      wsLiveClients.delete(ws);
+      if (client) {
+        const set = wsLiveByPeerId.get(client.peerId);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) wsLiveByPeerId.delete(client.peerId);
+        }
+      }
+    });
+  });
 
   // Always serve a self-destroying Service Worker (in both dev and production) so any
   // previously installed Workbox SW updates cleanly, purges all caches, and unregisters itself.

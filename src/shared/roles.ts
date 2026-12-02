@@ -24,6 +24,16 @@ export const STAFF_ROLES: Role[] = [
 
 export const TEACHING_ROLES: Role[] = ['ustaz', 'student'];
 
+export const EXCLUSIVE_ADMIN_EMAIL = 'abuanes0935@gmail.com';
+
+export function isExclusiveAdminEmail(email?: string | null): boolean {
+  return (email ?? '').trim().toLowerCase() === EXCLUSIVE_ADMIN_EMAIL;
+}
+
+export function isAdminOrOwnerRole(role?: string | null): boolean {
+  return role === 'admin' || role === 'owner';
+}
+
 export function isValidRole(value: string | undefined): value is Role {
   return Boolean(value && (ROLES as string[]).includes(value));
 }

@@ -940,6 +940,21 @@ const DICT: Record<string, [string, string]> = {
     'Followers Studio Ready (Listen Mode)',
     'የተከታታዮች መቀበያ ክፍት ነው (መስሚያ)',
   ],
+  hostSelfMutedEchoNotice: [
+    'Viewer sound muted on broadcaster device to prevent echo',
+    'ድምፅዎ ተመልሶ እንዳይሰማዎት የመልሶ ማጫወቻ ድምፅ ተዘግቷል',
+  ],
+  unmutePreviewBtn: ['Listen anyway', 'ድምፁን ክፈት'],
+  muteFollowerAudio: ['Mute Speaker', 'ድምፅ ዝጋ'],
+  unmuteFollowerAudio: ['Unmute Speaker', 'ድምፅ ክፈት'],
+  adminEmailRestrictedError: [
+    'Only abuanes0935@gmail.com is authorized for Admin/Owner access.',
+    'ለአድሚን እና ባለቤት መግቢያ የሚፈቀደው abuanes0935@gmail.com ብቻ ነው።',
+  ],
+  adminOnlyEmailNote: [
+    'Admin/Owner access is restricted exclusively to abuanes0935@gmail.com.',
+    'የአድሚን እና ባለቤት መግቢያ ለabuanes0935@gmail.com ብቻ የተወሰነ ነው።',
+  ],
   startDate: ['Start date', 'የጀመሩበት ቀን'],
   paidMonths: ['Months paid', 'ለስንት ወር ከፈሉ'],
   remainingMonthsLabel: ['Remaining time', 'ቀሪ ወር'],

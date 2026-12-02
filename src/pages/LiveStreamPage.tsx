@@ -40,8 +40,16 @@ import { Button, Card, Field, Input, Modal, PageHeader } from '../components/ui.
 import { apiFetch, getStoredToken, useAppData, useToast } from '../lib/api.tsx';
 import { useE2ee } from '../lib/e2eeContext.tsx';
 import { useI18n } from '../lib/i18n.tsx';
+import { notifyHostBroadcastState, useHostBroadcastEchoGuard } from '../lib/liveHostGuard.ts';
+import { LiveSocketClient, type LiveWsIncomingMessage } from '../lib/liveSocket.ts';
 import { isValidRole } from '../shared/roles.ts';
 import type { LiveStreamConfig, Role } from '../shared/types.ts';
+
+const HOST_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
 
 type CameraQuality = 'sd' | 'hd' | 'fhd';
 
@@ -257,6 +265,7 @@ interface LivePollResponse {
   activePoll?: LivePollData | null;
   viewerMuted?: boolean;
   viewerStageAllowed?: boolean;
+  isSelfHost?: boolean;
 }
 
 function isManagerRole(role: Role): boolean {
@@ -330,6 +339,8 @@ interface FollowerStageTileProps {
   audioReadyLabel: string;
   noAudioTrackLabel: string;
   tapToHearLabel: string;
+  muteSpeakerLabel: string;
+  unmuteSpeakerLabel: string;
 }
 
 function FollowerStageTile({
@@ -344,17 +355,20 @@ function FollowerStageTile({
   audioReadyLabel,
   noAudioTrackLabel,
   tapToHearLabel,
+  muteSpeakerLabel,
+  unmuteSpeakerLabel,
 }: FollowerStageTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [tileBlocked, setTileBlocked] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
   const [voiceLevel, setVoiceLevel] = useState(0);
 
   const attemptAudioPlay = useCallback(() => {
     const aEl = audioRef.current;
     if (!aEl) return;
-    aEl.muted = false;
-    aEl.volume = 1;
+    aEl.muted = speakerMuted;
+    aEl.volume = speakerMuted ? 0 : 1;
     aEl
       .play()
       .then(() => {
@@ -365,15 +379,23 @@ function FollowerStageTile({
         setTileBlocked(true);
         onBlockedChange(follower.peerId, true);
       });
-  }, [follower.peerId, onBlockedChange]);
+  }, [follower.peerId, onBlockedChange, speakerMuted]);
+
+  useEffect(() => {
+    const aEl = audioRef.current;
+    if (!aEl) return;
+    aEl.muted = speakerMuted;
+    aEl.volume = speakerMuted ? 0 : 1;
+  }, [speakerMuted]);
 
   useEffect(() => {
     const vEl = videoRef.current;
     if (vEl && follower.hasVideo) {
       const vTracks = follower.stream.getVideoTracks().filter((tr) => tr.readyState !== 'ended');
       const vStream = new MediaStream(vTracks);
-      vEl.srcObject = vStream;
+      vEl.defaultMuted = true;
       vEl.muted = true;
+      vEl.srcObject = vStream;
       vEl.play().catch(() => {});
     }
   }, [follower.hasVideo, follower.stream, follower.trackVersion]);
@@ -510,15 +532,33 @@ function FollowerStageTile({
             )}
           </div>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => onTurnOff(follower.userId)}
-        >
-          <MicOff className="size-3.5 text-rose-600" />
-          {turnOffLabel}
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {follower.hasAudio && (
+            <Button
+              type="button"
+              size="sm"
+              variant={speakerMuted ? 'primary' : 'outline'}
+              onClick={() => setSpeakerMuted((v) => !v)}
+              title={speakerMuted ? unmuteSpeakerLabel : muteSpeakerLabel}
+              aria-label={speakerMuted ? unmuteSpeakerLabel : muteSpeakerLabel}
+            >
+              {speakerMuted ? (
+                <VolumeX className="size-3.5 text-amber-200" />
+              ) : (
+                <Volume2 className="size-3.5 text-emerald-600" />
+              )}
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onTurnOff(follower.userId)}
+          >
+            <MicOff className="size-3.5 text-rose-600" />
+            {turnOffLabel}
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -623,6 +663,12 @@ export function LiveStreamPage() {
   const [universalFrameUrl, setUniversalFrameUrl] = useState<string | null>(null);
   const [needsUnmute, setNeedsUnmute] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const hostInBrowser = useHostBroadcastEchoGuard();
+  const [serverSelfHost, setServerSelfHost] = useState(false);
+  const [allowEchoPreview, setAllowEchoPreview] = useState(false);
+  const viewerEchoGuarded = !allowEchoPreview && (hostBroadcasting || hostInBrowser || serverSelfHost);
+  const viewerEchoGuardedRef = useRef(viewerEchoGuarded);
+  viewerEchoGuardedRef.current = viewerEchoGuarded;
 
   const isEmbeddedFrame =
     typeof window !== 'undefined' &&
@@ -705,6 +751,14 @@ export function LiveStreamPage() {
   const viewerStageVideoRef = useRef<HTMLVideoElement | null>(null);
   const viewerStageStartingRef = useRef(false);
   const prevViewerStageAllowedRef = useRef(false);
+  const hostWsRef = useRef<LiveSocketClient | null>(null);
+  const viewerWsRef = useRef<LiveSocketClient | null>(null);
+  const viewerRelayPushCbRef = useRef<
+    ((msg: Extract<LiveWsIncomingMessage, { type: 'relay-chunk' }>) => void) | null
+  >(null);
+  const viewerAvPushCbRef = useRef<
+    ((msg: Extract<LiveWsIncomingMessage, { type: 'av-frame' }>) => void) | null
+  >(null);
 
   const cleanupHostStagePeer = useCallback((peerId: string) => {
     const entry = hostStagePcsRef.current.get(peerId);
@@ -851,9 +905,24 @@ export function LiveStreamPage() {
           uploadQueue = uploadQueue
             .then(async () => {
               if (!hostActiveRef.current || hostSessionIdRef.current !== sessionId) return;
+              const buf = await blob.arrayBuffer();
+              const ws = hostWsRef.current;
+              if (ws && ws.isOpen()) {
+                const b64 = encodeBytesBase64(new Uint8Array(buf));
+                if (
+                  ws.send({
+                    type: 'relay-chunk',
+                    sessionId,
+                    seq,
+                    mimeType,
+                    b64,
+                  })
+                ) {
+                  return;
+                }
+              }
               const token = getStoredToken();
               if (!token) return;
-              const buf = await blob.arrayBuffer();
               const resp = await fetch(
                 `/api/live/relay/chunk?sessionId=${encodeURIComponent(sessionId)}&seq=${seq}&mimeType=${encodeURIComponent(mimeType)}`,
                 {
@@ -873,7 +942,7 @@ export function LiveStreamPage() {
             .catch(() => {});
         };
 
-        recorder.start(1000);
+        recorder.start(250);
       } catch {
         stopHostRelay();
       }
@@ -1177,10 +1246,12 @@ export function LiveStreamPage() {
       localVideoRef.current = el;
       const stream = localStreamRef.current;
       if (el && stream) {
+        el.defaultMuted = true;
+        el.muted = true;
+        el.volume = 0;
         if (el.srcObject !== stream) {
           el.srcObject = stream;
         }
-        el.muted = true;
         el.play().catch(() => {});
         syncLocalVideoMetrics();
       }
@@ -1194,6 +1265,7 @@ export function LiveStreamPage() {
       stopHostRelay();
       hostActiveRef.current = false;
       hostSessionIdRef.current = '';
+      notifyHostBroadcastState(false);
       setHostBroadcasting(false);
       setUniversalRelayRequested(false);
       setMicMuted(false);
@@ -1232,14 +1304,29 @@ export function LiveStreamPage() {
       let stream: MediaStream;
 
       if (mode === 'screen') {
-        stream = await navigator.mediaDevices.getDisplayMedia({
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
-          audio: true,
+          audio: false,
         });
+        for (const aTr of displayStream.getAudioTracks()) {
+          try {
+            aTr.stop();
+            displayStream.removeTrack(aTr);
+          } catch {
+            // ignore
+          }
+        }
+        try {
+          const micStream = await navigator.mediaDevices.getUserMedia({ audio: HOST_AUDIO_CONSTRAINTS });
+          const tracks = [...displayStream.getVideoTracks(), ...micStream.getAudioTracks()];
+          stream = new MediaStream(tracks);
+        } catch {
+          stream = displayStream;
+        }
         return { stream, effectiveMode };
       }
       if (mode === 'audio') {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: HOST_AUDIO_CONSTRAINTS });
         return { stream, effectiveMode };
       }
 
@@ -1253,7 +1340,7 @@ export function LiveStreamPage() {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: baseConstraints,
-          audio: true,
+          audio: HOST_AUDIO_CONSTRAINTS,
         });
       } catch (camErr) {
         const camMsg = camErr instanceof Error ? camErr.message.toLowerCase() : String(camErr).toLowerCase();
@@ -1270,7 +1357,7 @@ export function LiveStreamPage() {
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: targetDeviceId ? { deviceId: { exact: targetDeviceId } } : true,
-            audio: true,
+            audio: HOST_AUDIO_CONSTRAINTS,
           });
         } catch (relaxedErr) {
           const relaxedMsg =
@@ -1287,7 +1374,7 @@ export function LiveStreamPage() {
             relaxedMsg.includes('could not start')
           ) {
             try {
-              stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              stream = await navigator.mediaDevices.getUserMedia({ audio: HOST_AUDIO_CONSTRAINTS });
               effectiveMode = 'audio';
               toast.success(t('cameraUnavailableAudioFallback'));
             } catch {
@@ -1390,6 +1477,7 @@ export function LiveStreamPage() {
         });
         const newSessionId = hostStateRes.sessionId || `ls-${Date.now().toString(36)}`;
         hostSessionIdRef.current = newSessionId;
+        notifyHostBroadcastState(true, newSessionId);
         startHostRelay(stream, newSessionId, effectiveMode);
         await refresh();
         return true;
@@ -1398,6 +1486,7 @@ export function LiveStreamPage() {
         cleanupLocalMedia();
         hostActiveRef.current = false;
         hostSessionIdRef.current = '';
+        notifyHostBroadcastState(false);
         setHostBroadcasting(false);
         const rawMsg = err instanceof Error ? err.message : String(err);
         const lower = rawMsg.toLowerCase();
@@ -2013,14 +2102,32 @@ export function LiveStreamPage() {
     };
   }, [hostBroadcasting, localStream]);
 
+  // Keep cross-tab broadcast echo guard heartbeat fresh while host is live
+  useEffect(() => {
+    if (!hostBroadcasting) {
+      notifyHostBroadcastState(false);
+      return;
+    }
+    notifyHostBroadcastState(true, hostSessionIdRef.current);
+    const timer = window.setInterval(() => {
+      notifyHostBroadcastState(true, hostSessionIdRef.current);
+    }, 2000);
+    return () => {
+      window.clearInterval(timer);
+      notifyHostBroadcastState(false);
+    };
+  }, [hostBroadcasting]);
+
   // Attach host local preview stream reliably across offline->live transitions & monitor actual video frame dimensions
   useEffect(() => {
     const el = localVideoRef.current;
     if (el && localStream) {
+      el.defaultMuted = true;
+      el.muted = true;
+      el.volume = 0;
       if (el.srcObject !== localStream) {
         el.srcObject = localStream;
       }
-      el.muted = true;
       el.play().catch(() => {});
       syncLocalVideoMetrics();
     }
@@ -2056,14 +2163,15 @@ export function LiveStreamPage() {
   const syncRemoteVideoAttachment = useCallback(
     (el: HTMLVideoElement | null) => {
       if (!el) return;
+      const echoGuard = viewerEchoGuardedRef.current;
       if (remoteStream) {
         const mediaKey = `webrtc:${remoteStream.id}`;
         if (el.srcObject !== remoteStream || lastAttachedMediaKeyRef.current !== mediaKey) {
           el.removeAttribute('src');
           el.srcObject = remoteStream;
           lastAttachedMediaKeyRef.current = mediaKey;
-          el.muted = false;
-          el.volume = 1;
+          el.muted = echoGuard;
+          el.volume = echoGuard ? 0 : 1;
           try {
             el.playbackRate = playbackSpeed;
           } catch {
@@ -2076,7 +2184,7 @@ export function LiveStreamPage() {
             .catch(() => {
               el.muted = true;
               el.play().catch(() => {});
-              setNeedsUnmute(true);
+              setNeedsUnmute(!echoGuard);
             });
         }
       } else if (relayUrl) {
@@ -2085,8 +2193,8 @@ export function LiveStreamPage() {
           if (el.srcObject) el.srcObject = null;
           el.src = relayUrl;
           lastAttachedMediaKeyRef.current = mediaKey;
-          el.muted = false;
-          el.volume = 1;
+          el.muted = echoGuard;
+          el.volume = echoGuard ? 0 : 1;
           try {
             el.playbackRate = playbackSpeed;
           } catch {
@@ -2099,7 +2207,7 @@ export function LiveStreamPage() {
             .catch(() => {
               el.muted = true;
               el.play().catch(() => {});
-              setNeedsUnmute(true);
+              setNeedsUnmute(!echoGuard);
             });
         }
       } else {
@@ -2110,6 +2218,20 @@ export function LiveStreamPage() {
     },
     [playbackSpeed, relayUrl, remoteStream]
   );
+
+  // Enforce echo guard mute/unmute dynamically if host opens or closes studio in same browser
+  useEffect(() => {
+    const el = remoteVideoRef.current;
+    if (!el) return;
+    if (viewerEchoGuarded) {
+      el.muted = true;
+      el.volume = 0;
+      setNeedsUnmute(false);
+    } else if (remoteStream || relayUrl) {
+      el.muted = false;
+      el.volume = 1;
+    }
+  }, [relayUrl, remoteStream, viewerEchoGuarded]);
 
   const attachRemoteVideoRef = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -2236,6 +2358,7 @@ export function LiveStreamPage() {
   ]);
 
   const handleUnmuteViewer = useCallback(() => {
+    if (viewerEchoGuardedRef.current) return;
     const el = remoteVideoRef.current;
     if (el) {
       el.muted = false;
@@ -2250,7 +2373,7 @@ export function LiveStreamPage() {
   }, []);
 
   useEffect(() => {
-    if (!needsUnmute) return;
+    if (!needsUnmute || viewerEchoGuarded) return;
     const unlockOnFirstGesture = () => {
       handleUnmuteViewer();
     };
@@ -2264,11 +2387,12 @@ export function LiveStreamPage() {
       window.removeEventListener('click', unlockOnFirstGesture, { capture: true });
       window.removeEventListener('keydown', unlockOnFirstGesture, { capture: true });
     };
-  }, [handleUnmuteViewer, needsUnmute]);
+  }, [handleUnmuteViewer, needsUnmute, viewerEchoGuarded]);
 
   // Cleanup on page unmount
   useEffect(() => {
     return () => {
+      notifyHostBroadcastState(false);
       const token = getStoredToken();
       if (hostActiveRef.current && token) {
         void fetch('/api/live/host/state', {
@@ -2335,11 +2459,11 @@ export function LiveStreamPage() {
           }
         })
         .catch(() => {});
-    }, 2000);
+    }, 1500);
     return () => window.clearInterval(timer);
   }, [activeRole, isLive, refresh]);
 
-  // Host WebRTC signaling polling loop
+  // Host WebRTC signaling WebSocket + HTTP fallback polling loop
   useEffect(() => {
     if (!hostBroadcasting || !canEdit) return;
     let cancelled = false;
@@ -2354,6 +2478,20 @@ export function LiveStreamPage() {
       const payload = peerPub
         ? await enc(rawPayload, peerPub).catch(() => rawPayload)
         : rawPayload;
+      const ws = hostWsRef.current;
+      if (
+        ws &&
+        ws.isOpen() &&
+        ws.send({
+          type: 'signal',
+          toId,
+          signalType: type,
+          payload,
+          fromPubKey: curPub ?? null,
+        })
+      ) {
+        return;
+      }
       await apiFetch('/api/live/signal', {
         method: 'POST',
         role: activeRole,
@@ -2685,6 +2823,21 @@ export function LiveStreamPage() {
       }
     };
 
+    const wsClient = new LiveSocketClient({
+      peerId: 'host',
+      token: getStoredToken(),
+      role: activeRole,
+      onMessage: (msg) => {
+        if (cancelled) return;
+        if (msg.type === 'signal' && msg.signal) {
+          void handleHostSignal(msg.signal as LiveSignalMsg).catch(() => {});
+        } else if (msg.type === 'av-demand' && msg.requested) {
+          setUniversalRelayRequested(true);
+        }
+      },
+    });
+    hostWsRef.current = wsClient;
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void tick();
@@ -2692,12 +2845,20 @@ export function LiveStreamPage() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     void tick();
+    let lastTickAt = Date.now();
     const timer = window.setInterval(() => {
-      void tick();
-    }, 900);
+      const now = Date.now();
+      const intervalMs = wsClient.isOpen() ? 3500 : 450;
+      if (now - lastTickAt >= intervalMs) {
+        lastTickAt = now;
+        void tick();
+      }
+    }, 450);
 
     return () => {
       cancelled = true;
+      hostWsRef.current = null;
+      wsClient.close();
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(timer);
     };
@@ -2738,9 +2899,9 @@ export function LiveStreamPage() {
             localStream.getAudioTracks().filter((tr) => tr.readyState !== 'ended')
           );
           sourceNode = audioCtx.createMediaStreamSource(audioOnlyStream);
-          processor = audioCtx.createScriptProcessor(4096, 1, 1);
+          processor = audioCtx.createScriptProcessor(2048, 1, 1);
           silentGain = audioCtx.createGain();
-          silentGain.gain.value = 0;
+          silentGain.gain.setValueAtTime(0, audioCtx.currentTime);
 
           const inputRate = audioCtx.sampleRate || 16000;
           const ratio = Math.max(1, inputRate / 16000);
@@ -2763,8 +2924,8 @@ export function LiveStreamPage() {
               const clamped = Math.max(-1, Math.min(1, input[idx]));
               pcmQueue.push(clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff));
             }
-            if (pcmQueue.length > 24_000) {
-              pcmQueue.splice(0, pcmQueue.length - 24_000);
+            if (pcmQueue.length > 16_000) {
+              pcmQueue.splice(0, pcmQueue.length - 16_000);
             }
           };
 
@@ -2814,14 +2975,27 @@ export function LiveStreamPage() {
         }
 
         let audioPcmB64: string | undefined;
-        if (pcmQueue.length >= 2400) {
-          const count = Math.min(pcmQueue.length, 9600);
+        if (pcmQueue.length >= 1600) {
+          const count = Math.min(pcmQueue.length, 6400);
           const samples = pcmQueue.splice(0, count);
           const int16 = new Int16Array(samples);
           audioPcmB64 = encodeBytesBase64(new Uint8Array(int16.buffer));
         }
 
         if (!frameB64 && !audioPcmB64) return;
+        const ws = hostWsRef.current;
+        if (
+          ws &&
+          ws.isOpen() &&
+          ws.send({
+            type: 'av-push',
+            sessionId,
+            ...(frameB64 ? { frameB64, frameMime: 'image/jpeg' } : {}),
+            ...(audioPcmB64 ? { audioPcmB64, sampleRate: 16000 } : {}),
+          })
+        ) {
+          return;
+        }
         await apiFetch('/api/live/relay/av', {
           method: 'POST',
           role: activeRole,
@@ -2839,7 +3013,7 @@ export function LiveStreamPage() {
     void pushFrameAndAudio();
     const timer = window.setInterval(() => {
       void pushFrameAndAudio();
-    }, 260);
+    }, 120);
 
     return () => {
       cancelled = true;
@@ -2922,13 +3096,34 @@ export function LiveStreamPage() {
       stopUniversalRelay();
     };
 
-    const sendViewerSignal = async (type: 'answer' | 'ice', rawPayload: unknown) => {
+    const sendViewerSignal = async (
+      type: 'viewer-join' | 'answer' | 'ice',
+      rawPayload?: unknown,
+      forcePlain = false
+    ) => {
       const { publicKeyJwk: curPub, encryptSignalForPeer: enc } = e2eeToolsRef.current;
-      const usePlainFallback = viewerDecryptFailCountRef.current > 0;
+      const usePlainFallback = forcePlain || viewerDecryptFailCountRef.current > 0;
       const hostPub = usePlainFallback ? null : hostPubKeyRef.current;
-      const payload = hostPub
-        ? await enc(rawPayload, hostPub).catch(() => rawPayload)
-        : rawPayload;
+      const payload =
+        rawPayload !== undefined
+          ? hostPub
+            ? await enc(rawPayload, hostPub).catch(() => rawPayload)
+            : rawPayload
+          : undefined;
+      const ws = viewerWsRef.current;
+      if (
+        ws &&
+        ws.isOpen() &&
+        ws.send({
+          type: 'signal',
+          toId: 'host',
+          signalType: type,
+          ...(payload !== undefined ? { payload } : {}),
+          fromPubKey: usePlainFallback ? null : (curPub ?? null),
+        })
+      ) {
+        return;
+      }
       await apiFetch('/api/live/signal', {
         method: 'POST',
         role: activeRole,
@@ -2936,7 +3131,7 @@ export function LiveStreamPage() {
           fromId: viewerId,
           toId: 'host',
           type,
-          payload,
+          ...(payload !== undefined ? { payload } : {}),
           fromPubKey: usePlainFallback ? null : (curPub ?? null),
         }),
       });
@@ -3128,6 +3323,7 @@ export function LiveStreamPage() {
         }
 
         setHostActive(Boolean(res.hostActive));
+        setServerSelfHost(Boolean(res.isSelfHost));
         if (res.mode) setHostMode(res.mode);
         setHostMicMutedRemote(Boolean(res.hostMicMuted));
         setHostName(res.hostName ?? '');
@@ -3205,15 +3401,15 @@ export function LiveStreamPage() {
           Boolean(pc) &&
           !hasLiveWebRtc &&
           viewerPcCreatedAtRef.current > 0 &&
-          now - viewerPcCreatedAtRef.current > 7000;
+          now - viewerPcCreatedAtRef.current > 4500;
         const pcDisconnectedTooLong =
           Boolean(pc) &&
           viewerDisconnectedAtRef.current > 0 &&
-          now - viewerDisconnectedAtRef.current > 3500;
+          now - viewerDisconnectedAtRef.current > 2500;
         const joinTimedOut =
           viewerJoinedRef.current &&
           !viewerPcRef.current &&
-          now - viewerJoinedAtRef.current > 4000;
+          now - viewerJoinedAtRef.current > 3000;
 
         if (pcStalledNoMedia || pcDisconnectedTooLong) {
           cleanupViewerPeer();
@@ -3224,17 +3420,7 @@ export function LiveStreamPage() {
         if (!viewerJoinedRef.current) {
           viewerJoinedRef.current = true;
           viewerJoinedAtRef.current = Date.now();
-          const usePlainFallback = viewerDecryptFailCountRef.current > 0;
-          await apiFetch('/api/live/signal', {
-            method: 'POST',
-            role: activeRole,
-            body: JSON.stringify({
-              fromId: viewerId,
-              toId: 'host',
-              type: 'viewer-join',
-              fromPubKey: usePlainFallback ? null : (e2eeToolsRef.current.publicKeyJwk ?? null),
-            }),
-          }).catch(() => {
+          await sendViewerSignal('viewer-join').catch(() => {
             viewerJoinedRef.current = false;
             viewerJoinedAtRef.current = 0;
           });
@@ -3243,7 +3429,7 @@ export function LiveStreamPage() {
         if (hasLiveWebRtc) {
           stopViewerRelay();
           stopUniversalRelay();
-        } else if (now - viewerWaitingSinceRef.current > 1000) {
+        } else if (now - viewerWaitingSinceRef.current > 300) {
           const canUseMse = Boolean(
             res.relayAvailable &&
               res.relaySessionId &&
@@ -3265,13 +3451,110 @@ export function LiveStreamPage() {
       }
     };
 
+    const wsClient = new LiveSocketClient({
+      peerId: viewerId,
+      token: getStoredToken(),
+      role: activeRole,
+      onMessage: (msg) => {
+        if (cancelled) return;
+        if (msg.type === 'signal' && msg.signal) {
+          void handleViewerSignal(msg.signal as LiveSignalMsg).catch(() => {});
+        } else if (msg.type === 'host-state') {
+          if (!msg.hostActive) {
+            stopViewerRelay();
+            stopUniversalRelay();
+            cleanupViewerPeer();
+            mseFailedRef.current = false;
+            viewerWaitingSinceRef.current = 0;
+            viewerHostSessionRef.current = '';
+            setHostActive(false);
+            setHostFingerprint('');
+            setViewerStageAllowed(false);
+            return;
+          }
+          if (
+            msg.sessionId &&
+            viewerHostSessionRef.current &&
+            viewerHostSessionRef.current !== msg.sessionId
+          ) {
+            stopViewerRelay();
+            stopUniversalRelay();
+            cleanupViewerPeer();
+            mseFailedRef.current = false;
+            viewerWaitingSinceRef.current = Date.now();
+            viewerDecryptFailCountRef.current = 0;
+          }
+          if (msg.sessionId) viewerHostSessionRef.current = msg.sessionId;
+          if (!viewerWaitingSinceRef.current) viewerWaitingSinceRef.current = Date.now();
+          setHostActive(true);
+          if (msg.mode) setHostMode(msg.mode);
+          if (msg.hostName !== undefined) setHostName(msg.hostName);
+          if (typeof msg.hostMicMuted === 'boolean') setHostMicMutedRemote(msg.hostMicMuted);
+          if (msg.hostFingerprint !== undefined) setHostFingerprint(msg.hostFingerprint);
+          if (msg.hostPubKey !== undefined && viewerDecryptFailCountRef.current === 0) {
+            hostPubKeyRef.current = msg.hostPubKey ?? null;
+          }
+          if (!viewerJoinedRef.current) {
+            viewerJoinedRef.current = true;
+            viewerJoinedAtRef.current = Date.now();
+            void sendViewerSignal('viewer-join').catch(() => {
+              viewerJoinedRef.current = false;
+              viewerJoinedAtRef.current = 0;
+            });
+          }
+        } else if (msg.type === 'annotations') {
+          if (
+            typeof msg.revision === 'number' &&
+            msg.revision !== lastAnnRevRef.current &&
+            Array.isArray(msg.annotations)
+          ) {
+            lastAnnRevRef.current = msg.revision;
+            setAnnotations(msg.annotations);
+          }
+        } else if (msg.type === 'relay-chunk') {
+          if (!isPcFlowingMedia(viewerPcRef.current, viewerRemoteStreamRef.current)) {
+            setRelayPollInfo((prev) =>
+              prev.available && prev.sessionId === msg.sessionId && prev.epoch === msg.epoch
+                ? prev
+                : {
+                    available: true,
+                    sessionId: msg.sessionId,
+                    mimeType: msg.mimeType,
+                    epoch: msg.epoch,
+                  }
+            );
+            if (
+              typeof MediaSource !== 'undefined' &&
+              MediaSource.isTypeSupported(msg.mimeType) &&
+              !mseFailedRef.current
+            ) {
+              setRelayActive(true);
+              setUniversalActive(false);
+            }
+          }
+          viewerRelayPushCbRef.current?.(msg);
+        } else if (msg.type === 'av-frame') {
+          viewerAvPushCbRef.current?.(msg);
+        }
+      },
+    });
+    viewerWsRef.current = wsClient;
+
     void tick();
+    let lastTickAt = Date.now();
     const timer = window.setInterval(() => {
-      void tick();
-    }, 900);
+      const now = Date.now();
+      const intervalMs = wsClient.isOpen() ? 3500 : 450;
+      if (now - lastTickAt >= intervalMs) {
+        lastTickAt = now;
+        void tick();
+      }
+    }, 450);
 
     return () => {
       cancelled = true;
+      viewerWsRef.current = null;
+      wsClient.close();
       window.clearInterval(timer);
     };
   }, [
@@ -3350,22 +3633,35 @@ export function LiveStreamPage() {
       const lastIdx = el.buffered.length - 1;
       const start = el.buffered.start(lastIdx);
       const end = el.buffered.end(lastIdx);
-      if (el.currentTime < start - 0.1 || end - el.currentTime > 6) {
+      const behind = end - el.currentTime;
+      if (el.currentTime < start - 0.1 || behind > 0.9) {
         try {
-          el.currentTime = Math.max(start, end - 1.2);
+          el.currentTime = Math.max(start, end - 0.12);
+          el.playbackRate = playbackSpeed;
         } catch {
           // ignore seek error before metadata
         }
+      } else if (playbackSpeed === 1) {
+        try {
+          el.playbackRate = behind > 0.35 ? 1.08 : 1;
+        } catch {
+          // ignore
+        }
       }
       if (el.paused) {
+        const echoGuard = viewerEchoGuardedRef.current;
+        if (echoGuard) {
+          el.muted = true;
+          el.volume = 0;
+        }
         el.play()
           .then(() => {
-            setNeedsUnmute(false);
+            setNeedsUnmute(!echoGuard && el.muted);
           })
           .catch(() => {
             el.muted = true;
             el.play().catch(() => {});
-            setNeedsUnmute(true);
+            setNeedsUnmute(!echoGuard);
           });
       }
     };
@@ -3385,6 +3681,29 @@ export function LiveStreamPage() {
         setUniversalActive(true);
       }
     });
+
+    viewerRelayPushCbRef.current = (msg) => {
+      if (cancelled || msg.sessionId !== sessionId) return;
+      if (typeof msg.epoch === 'number') {
+        if (activeEpoch >= 0 && msg.epoch !== activeEpoch) {
+          setMseRestartNonce((n) => n + 1);
+          return;
+        }
+        activeEpoch = msg.epoch;
+      }
+      if (!initLoaded && msg.initB64) {
+        appendQueue.push(decodeBase64Bytes(msg.initB64));
+        initLoaded = true;
+      }
+      if (msg.seq === 0 && afterSeq < 0) {
+        afterSeq = 0;
+      }
+      if (msg.b64 && msg.seq > afterSeq) {
+        appendQueue.push(decodeBase64Bytes(msg.b64));
+        afterSeq = msg.seq;
+      }
+      flushQueue();
+    };
 
     const pullLoop = async () => {
       if (cancelled) return;
@@ -3430,7 +3749,7 @@ export function LiveStreamPage() {
 
         const el = remoteVideoRef.current;
         if (
-          Date.now() - mseStartedAt > 3000 &&
+          Date.now() - mseStartedAt > 1800 &&
           (!el || !el.buffered || el.buffered.length === 0)
         ) {
           mseFailedRef.current = true;
@@ -3443,12 +3762,30 @@ export function LiveStreamPage() {
     };
 
     void pullLoop();
+    let lastPullAt = Date.now();
     const timer = window.setInterval(() => {
-      void pullLoop();
-    }, 850);
+      if (cancelled) return;
+      const el = remoteVideoRef.current;
+      if (
+        Date.now() - mseStartedAt > 1800 &&
+        (!el || !el.buffered || el.buffered.length === 0)
+      ) {
+        mseFailedRef.current = true;
+        stopViewerRelay();
+        setUniversalActive(true);
+        return;
+      }
+      const wsOpen = Boolean(viewerWsRef.current?.isOpen());
+      const intervalMs = wsOpen && initLoaded ? 3500 : 400;
+      if (Date.now() - lastPullAt >= intervalMs) {
+        lastPullAt = Date.now();
+        void pullLoop();
+      }
+    }, 350);
 
     return () => {
       cancelled = true;
+      viewerRelayPushCbRef.current = null;
       window.clearInterval(timer);
       if (viewerRelayUrlRef.current === objectUrl) {
         try {
@@ -3503,8 +3840,8 @@ export function LiveStreamPage() {
     }
     const audioCtx = universalAudioCtxRef.current;
     if (audioCtx) {
-      universalNextPlayTimeRef.current = audioCtx.currentTime + 0.06;
-      if (audioCtx.state === 'suspended') {
+      universalNextPlayTimeRef.current = audioCtx.currentTime + 0.03;
+      if (!viewerEchoGuardedRef.current && audioCtx.state === 'suspended') {
         void audioCtx
           .resume()
           .then(() => {
@@ -3513,10 +3850,10 @@ export function LiveStreamPage() {
             }
           })
           .catch(() => {
-            if (!cancelled) setNeedsUnmute(true);
+            if (!cancelled && !viewerEchoGuardedRef.current) setNeedsUnmute(true);
           });
         window.setTimeout(() => {
-          if (!cancelled && audioCtx.state === 'suspended') {
+          if (!cancelled && !viewerEchoGuardedRef.current && audioCtx.state === 'suspended') {
             setNeedsUnmute(true);
           }
         }, 250);
@@ -3524,6 +3861,7 @@ export function LiveStreamPage() {
     }
 
     const schedulePcmChunk = (b64: string, sampleRate: number) => {
+      if (viewerEchoGuardedRef.current) return;
       const ctx = universalAudioCtxRef.current;
       if (!ctx || cancelled) return;
       try {
@@ -3545,10 +3883,10 @@ export function LiveStreamPage() {
         }
         const nowTime = ctx.currentTime;
         if (
-          universalNextPlayTimeRef.current < nowTime + 0.02 ||
-          universalNextPlayTimeRef.current - nowTime > 1.4
+          universalNextPlayTimeRef.current < nowTime + 0.015 ||
+          universalNextPlayTimeRef.current - nowTime > 0.3
         ) {
-          universalNextPlayTimeRef.current = nowTime + 0.06;
+          universalNextPlayTimeRef.current = nowTime + 0.03;
         }
         const srcNode = ctx.createBufferSource();
         srcNode.buffer = audioBuf;
@@ -3557,6 +3895,29 @@ export function LiveStreamPage() {
         universalNextPlayTimeRef.current += audioBuf.duration;
       } catch {
         // ignore corrupt audio chunk
+      }
+    };
+
+    viewerAvPushCbRef.current = (msg) => {
+      if (cancelled) return;
+      if (msg.sessionId && msg.sessionId !== activeSession) {
+        activeSession = msg.sessionId;
+        afterFrameSeq = 0;
+        afterAudioSeq = -1;
+      }
+      if (typeof msg.frameSeq === 'number' && msg.frameSeq > afterFrameSeq) {
+        afterFrameSeq = msg.frameSeq;
+      }
+      if (msg.frameB64 && /^[A-Za-z0-9+/=]+$/.test(msg.frameB64)) {
+        const safeMime =
+          msg.frameMime === 'image/webp' || msg.frameMime === 'image/png'
+            ? msg.frameMime
+            : 'image/jpeg';
+        setUniversalFrameUrl(`data:${safeMime};base64,${msg.frameB64}`);
+      }
+      if (msg.audioChunk && msg.audioChunk.seq > afterAudioSeq) {
+        afterAudioSeq = msg.audioChunk.seq;
+        schedulePcmChunk(msg.audioChunk.b64, msg.audioChunk.sampleRate);
       }
     };
 
@@ -3610,13 +3971,32 @@ export function LiveStreamPage() {
       }
     };
 
+    viewerWsRef.current?.send({ type: 'av-subscribe' });
     void pullAvLoop();
+    let lastSubAt = Date.now();
+    let lastPullAt = Date.now();
     const timer = window.setInterval(() => {
-      void pullAvLoop();
-    }, 320);
+      if (cancelled) return;
+      const now = Date.now();
+      const ws = viewerWsRef.current;
+      if (ws && ws.isOpen()) {
+        if (now - lastSubAt >= 8000) {
+          lastSubAt = now;
+          ws.send({ type: 'av-subscribe' });
+        }
+        if (now - lastPullAt >= 3500) {
+          lastPullAt = now;
+          void pullAvLoop();
+        }
+      } else if (now - lastPullAt >= 160) {
+        lastPullAt = now;
+        void pullAvLoop();
+      }
+    }, 160);
 
     return () => {
       cancelled = true;
+      viewerAvPushCbRef.current = null;
       window.clearInterval(timer);
       setUniversalFrameUrl(null);
       universalNextPlayTimeRef.current = 0;
@@ -4278,7 +4658,7 @@ export function LiveStreamPage() {
                   </span>
                 )}
               </div>
-              {needsUnmute && (
+              {needsUnmute && !viewerEchoGuarded && (
                 <button
                   type="button"
                   onClick={handleUnmuteViewer}
@@ -4289,6 +4669,29 @@ export function LiveStreamPage() {
                 </button>
               )}
             </div>
+            {viewerEchoGuarded && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+                  <VolumeX className="size-4 shrink-0" />
+                  {t('hostSelfMutedEchoNotice')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAllowEchoPreview(true);
+                    const el = remoteVideoRef.current;
+                    if (el) {
+                      el.muted = false;
+                      el.volume = 1;
+                      el.play().catch(() => {});
+                    }
+                  }}
+                  className="rounded-lg border border-amber-600/35 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                >
+                  {t('unmutePreviewBtn')}
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-2.5 text-xs">
               {(remoteStream || relayUrl) && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -4424,6 +4827,8 @@ export function LiveStreamPage() {
                   audioReadyLabel={t('followerStageAudioReady')}
                   noAudioTrackLabel={t('followerStageNoAudioTrack')}
                   tapToHearLabel={t('followerTapTileToHear')}
+                  muteSpeakerLabel={t('muteFollowerAudio')}
+                  unmuteSpeakerLabel={t('unmuteFollowerAudio')}
                 />
               ))}
             </div>
