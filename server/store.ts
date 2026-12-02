@@ -84,6 +84,7 @@ export interface DatabaseState {
   blogPosts: BlogPost[];
   centerMedia: CenterMediaItem[];
   centerComments: CenterComment[];
+  adminFooterLocked?: boolean;
 }
 
 const ROOT_DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
@@ -1387,6 +1388,7 @@ function createSeedState(): DatabaseState {
         created_at: daysAgo(1),
       },
     ],
+    adminFooterLocked: false,
   };
 }
 
@@ -1416,6 +1418,7 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.blogPosts) db.blogPosts = seed.blogPosts;
   if (!db.centerMedia) db.centerMedia = seed.centerMedia;
   if (!db.centerComments) db.centerComments = seed.centerComments;
+  if (db.adminFooterLocked === undefined) db.adminFooterLocked = false;
   if (!db.liveStream) {
     db.liveStream = seed.liveStream;
   } else if (db.liveStream.embed_url && db.liveStream.embed_url.includes('vdo.ninja')) {

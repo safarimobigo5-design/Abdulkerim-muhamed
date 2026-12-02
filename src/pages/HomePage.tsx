@@ -666,6 +666,11 @@ export function HomePage() {
             >
               {t('checkRegStatusTab')}
             </a>
+            {bundle?.showAdminFooterLink && (
+              <Link to="/login/admin" className="hover:text-foreground hover:underline">
+                {t('adminSignIn')}
+              </Link>
+            )}
           </div>
         </div>
       </footer>

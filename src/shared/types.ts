@@ -642,6 +642,7 @@ export interface CenterComment {
 export interface PublicSiteBundle {
   centerProfile: CenterProfile;
   publicAppUrl?: string;
+  showAdminFooterLink?: boolean;
   blogPosts: BlogPost[];
   mediaItems: CenterMediaItem[];
   comments: CenterComment[];

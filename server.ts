@@ -1028,6 +1028,7 @@ async function startServer() {
       if (!acc.is_active) continue;
       for (const r of acc.roles) {
         if (r === 'student') continue;
+        if (db.adminFooterLocked && (r === 'admin' || r === 'owner')) continue;
         if (!byRole[r]) {
           byRole[r] = { email: acc.email, full_name: acc.full_name };
         }
@@ -1105,6 +1106,9 @@ async function startServer() {
       if (s.userId === account.id && s.role === role) delete db.sessions[k];
     }
     db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
+    if (account.email.toLowerCase() === 'abuanes0935@gmail.com' && (role === 'admin' || role === 'owner')) {
+      db.adminFooterLocked = true;
+    }
     activateLiveStreamForManager(db, account, role);
     saveDb();
     res.json({ token, user: sanitizeAccount(account), assignedMeeting });
@@ -1199,6 +1203,9 @@ async function startServer() {
       role: resolvedRole,
       createdAt: new Date().toISOString(),
     };
+    if (account.email.toLowerCase() === 'abuanes0935@gmail.com' && (resolvedRole === 'admin' || resolvedRole === 'owner')) {
+      db.adminFooterLocked = true;
+    }
     activateLiveStreamForManager(db, account, resolvedRole);
     matched.use_count += 1;
     matched.last_used_at = new Date().toISOString();
@@ -1287,6 +1294,9 @@ async function startServer() {
         if (s.userId === account.id && s.role === role) delete db.sessions[k];
       }
       db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
+      if (isAppOwnerEmail && (role === 'admin' || role === 'owner')) {
+        db.adminFooterLocked = true;
+      }
       activateLiveStreamForManager(db, account, role);
       saveDb();
       res.json({ token, user: sanitizeAccount(account), assignedMeeting });
@@ -5820,6 +5830,7 @@ async function startServer() {
     return {
       centerProfile: db.centerProfile,
       publicAppUrl: getServerPublicAppUrl(db, req),
+      showAdminFooterLink: !db.adminFooterLocked,
       blogPosts: [...(db.blogPosts ?? [])]
         .filter((p) => p.status === 'published')
         .sort((a, b) => (a.published_at < b.published_at ? 1 : -1)),
