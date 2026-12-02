@@ -994,6 +994,34 @@ async function startServer() {
     next();
   }
 
+  function applyConfiguredPortalCors(req: Request, res: Response, next: NextFunction): void {
+    const reqOrigin = normalizeOrigin(typeof req.headers.origin === 'string' ? req.headers.origin : '');
+    if (reqOrigin) {
+      const db = loadDb();
+      const allowedOrigins = new Set<string>(
+        [
+          ...(process.env.ALLOWED_WEBSITE_ORIGINS ?? '').split(','),
+          process.env.PUBLIC_APP_URL ?? '',
+          process.env.SHARED_APP_URL ?? '',
+          db.centerProfile?.portal_base_url ?? '',
+        ]
+          .map((s) => normalizeOrigin(s))
+          .filter(Boolean)
+      );
+      if (allowedOrigins.has(reqOrigin)) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-active-role');
+        if (req.method === 'OPTIONS') {
+          res.status(204).end();
+          return;
+        }
+      }
+    }
+    next();
+  }
+
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   app.use((_req, res, next) => {
@@ -1003,6 +1031,8 @@ async function startServer() {
   // Route-scoped CORS strictly limited to unauthenticated public & live-watch endpoints
   app.use('/api/public', applyPublicWebsiteCors);
   app.use('/api/live/public', applyPublicWebsiteCors);
+  // Exact-origin CORS for explicitly configured portal domains (e.g. Altcloud + VITE_API_BASE_URL)
+  app.use('/api', applyConfiguredPortalCors);
 
   // Auth & setup endpoints
   app.get('/api/auth/setup-status', (_req, res) => {
@@ -1162,21 +1192,17 @@ async function startServer() {
     }
 
     const resolvedRole: Role =
-      matched.target_role && isValidRole(matched.target_role)
+      matched.target_role && isValidRole(matched.target_role) && account.roles.includes(matched.target_role)
         ? matched.target_role
-        : account.roles.includes('student')
-        ? 'student'
-        : account.roles[0];
+        : requestedRole && isValidRole(requestedRole) && account.roles.includes(requestedRole)
+        ? requestedRole
+        : account.roles.find((r) => r !== 'student') ?? account.roles[0];
 
+    if (!resolvedRole || !account.roles.includes(resolvedRole)) {
+      res.status(401).json({ error: 'LINK_INVALID' });
+      return;
+    }
     if (requireStudentOnly && resolvedRole !== 'student') {
-      res.status(401).json({ error: 'LINK_INVALID' });
-      return;
-    }
-    if (requestedRole && isValidRole(requestedRole) && requestedRole !== resolvedRole) {
-      res.status(401).json({ error: 'LINK_INVALID' });
-      return;
-    }
-    if (!account.roles.includes(resolvedRole)) {
       res.status(401).json({ error: 'LINK_INVALID' });
       return;
     }
@@ -1743,8 +1769,23 @@ async function startServer() {
       if (st) st.user_id = account.id;
     }
     db.accounts.push(account);
+    const primaryRole: Role = validRoles.find((r) => r !== 'student') ?? validRoles[0];
+    const issued = issuePortalLoginLinkRecord(db, {
+      studentId: account.student_id ?? null,
+      userId: account.id,
+      targetRole: primaryRole,
+      createdBy: req.authUser!.id,
+    });
     saveDb();
-    res.json({ user: sanitizeAccount(account) });
+    const publicAppUrl = getServerPublicAppUrl(db, req);
+    const directLoginUrl = buildPublicPortalUrl(issued.loginPath, { serverPublicUrl: publicAppUrl });
+    res.json({
+      user: sanitizeAccount(account),
+      directLoginPath: issued.loginPath,
+      directLoginUrl,
+      directLoginRole: primaryRole,
+      publicAppUrl,
+    });
   });
 
   app.patch('/api/users/:id', requireAuth, (req: AuthedRequest, res) => {
@@ -1830,10 +1871,11 @@ async function startServer() {
       return;
     }
     const requestedRole = (req.body as { role?: string } | undefined)?.role;
+    const defaultRole = acc.roles.find((r) => r !== 'student') ?? acc.roles[0];
     const targetRole: Role =
       requestedRole && isValidRole(requestedRole) && acc.roles.includes(requestedRole)
         ? requestedRole
-        : acc.roles[0];
+        : defaultRole;
     if (!targetRole) {
       res.status(400).json({ error: 'Account has no assigned role' });
       return;
@@ -6777,8 +6819,20 @@ self.addEventListener('activate', (event) => {
 `);
   });
 
+  const distIndexExists = [
+    path.resolve(process.cwd(), 'dist', 'index.html'),
+    path.resolve(import.meta.dirname, 'dist', 'index.html'),
+  ].some((p) => fs.existsSync(p));
+  const isProdMode =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && distIndexExists);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, mode: isProdMode ? 'production' : 'development' });
+  });
+
   // Vite dev middleware or static dist
-  if (process.env.NODE_ENV === 'production') {
+  if (isProdMode) {
     const distPath = [
       path.resolve(process.cwd(), 'dist'),
       path.resolve(import.meta.dirname, 'dist'),

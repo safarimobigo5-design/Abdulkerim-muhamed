@@ -998,6 +998,16 @@ const DICT: Record<string, [string, string]> = {
     'Signing you in via direct link…',
     'በቀጥታ መግቢያ ሊንክ እየገቡ ነው…',
   ],
+  directLoginLink: ['Direct login link (1-click)', 'ቀጥተኛ መግቢያ ሊንክ (ያለ ፓስወርድ)'],
+  portalLinkInvalid: [
+    'This login link is invalid or has already been revoked. Please ask Admin for a new link.',
+    'ይህ የመግቢያ ሊንክ ትክክል አይደለም ወይም ተሰርዟል። እባክዎ ከአድሚን አዲስ ሊንክ ይጠይቁ።',
+  ],
+  portalLinkExpired: [
+    'This login link has expired. Please ask Admin for a fresh link.',
+    'ይህ የመግቢያ ሊንክ ጊዜው አልፎበታል። እባክዎ ከአድሚን አዲስ ሊንክ ይጠይቁ።',
+  ],
+  retryBtn: ['Try again', 'እንደገና ሞክር'],
   ustazFillOwnTimePrompt: [
     'Ustazes: add your convenient teaching hours below so registrars can match approved students to your schedule.',
     'ኡስታዞች፦ መዝጋቢዎች የጸደቁ ተማሪዎችን እንዲመድቡልዎ የሚመችዎትን የማስተማሪያ ሰዓት እዚህ ይሙሉ።',

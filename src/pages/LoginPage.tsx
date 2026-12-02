@@ -30,12 +30,16 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [linkBusy, setLinkBusy] = useState(Boolean(isValidRole(role) && linkToken));
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkRetryable, setLinkRetryable] = useState(false);
+  const [linkRetryNonce, setLinkRetryNonce] = useState(0);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [suggestedRoles, setSuggestedRoles] = useState<Role[]>([]);
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [demoAccounts, setDemoAccounts] = useState<Partial<Record<Role, { email: string; full_name: string }>>>({});
   const attemptedLinkRef = useRef<string | null>(null);
   const redirectCompletedRef = useRef(false);
+  const uiActionsRef = useRef({ navigate, setSearchParams, t, toast });
+  uiActionsRef.current = { navigate, setSearchParams, t, toast };
 
   const completeFirebasePortalLogin = useCallback(
     async (fbUser: NonNullable<typeof firebaseUser>, targetRole: Role) => {
@@ -118,12 +122,14 @@ export function LoginPage() {
       setLinkBusy(false);
       return;
     }
-    const attemptKey = `${role}:${linkToken}`;
+    const attemptKey = `${role}:${linkToken}:${linkRetryNonce}`;
     if (attemptedLinkRef.current === attemptKey) return;
     attemptedLinkRef.current = attemptKey;
     let cancelled = false;
+    let settled = false;
     setLinkBusy(true);
     setLinkError(null);
+    setLinkRetryable(false);
     const { localTime, localDate } = getClientLocalClock();
     apiFetch<{
       token: string;
@@ -135,32 +141,53 @@ export function LoginPage() {
       body: JSON.stringify({ token: linkToken, role, localTime, localDate }),
     })
       .then((res) => {
+        settled = true;
         if (cancelled) return;
+        const { navigate: nav, t: curT, toast: curToast } = uiActionsRef.current;
         const resolvedRole = res.role && isValidRole(res.role) ? res.role : role;
         setStoredToken(res.token);
         if (resolvedRole === 'student' && res.assignedMeeting) {
-          toast.success(
-            t('autoAssignedNotice', {
+          curToast.success(
+            curT('autoAssignedNotice', {
               ustaz: res.assignedMeeting.slot_label,
               time: `${res.assignedMeeting.scheduled_time}–${res.assignedMeeting.end_time}`,
             })
           );
         }
-        navigate(`/app/${resolvedRole}`, { replace: true });
+        nav(`/app/${resolvedRole}`, { replace: true });
       })
       .catch((err) => {
+        settled = true;
         if (cancelled) return;
+        const { setSearchParams: setParams, t: curT } = uiActionsRef.current;
         const code = err instanceof Error ? err.message : String(err);
-        if (code === 'LINK_EXPIRED') setLinkError(t('studentLinkExpired'));
-        else if (code === 'INACTIVE') setLinkError(t('inactive'));
-        else setLinkError(t('studentLinkInvalid'));
+        const isBackendDown =
+          code === 'API_UNAVAILABLE' ||
+          code === 'Failed to fetch' ||
+          code.toLowerCase().includes('networkerror') ||
+          code.toLowerCase().includes('load failed');
+        if (isBackendDown) {
+          setLinkError(curT('apiUnavailableError'));
+          setLinkRetryable(true);
+        } else if (code === 'LINK_EXPIRED') {
+          setLinkError(role === 'student' ? curT('studentLinkExpired') : curT('portalLinkExpired'));
+          setParams({}, { replace: true });
+        } else if (code === 'INACTIVE') {
+          setLinkError(curT('inactive'));
+          setParams({}, { replace: true });
+        } else {
+          setLinkError(role === 'student' ? curT('studentLinkInvalid') : curT('portalLinkInvalid'));
+          setParams({}, { replace: true });
+        }
         setLinkBusy(false);
-        setSearchParams({}, { replace: true });
       });
     return () => {
       cancelled = true;
+      if (!settled && attemptedLinkRef.current === attemptKey) {
+        attemptedLinkRef.current = null;
+      }
     };
-  }, [role, linkToken, navigate, setSearchParams, t, toast]);
+  }, [role, linkToken, linkRetryNonce]);
 
   if (!isValidRole(role)) {
     return <Navigate to="/" replace />;
@@ -368,8 +395,17 @@ export function LoginPage() {
             </div>
 
             {linkError && (
-              <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs font-medium text-destructive">
-                {linkError}
+              <div className="mb-4 space-y-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs font-medium text-destructive">
+                <p>{linkError}</p>
+                {linkRetryable && linkToken && (
+                  <button
+                    type="button"
+                    onClick={() => setLinkRetryNonce((n) => n + 1)}
+                    className="rounded-lg border border-destructive/35 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    {t('retryBtn')}
+                  </button>
+                )}
               </div>
             )}
 

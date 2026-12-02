@@ -66,6 +66,7 @@ export function UsersPage() {
     email: string;
     password: string;
     role: Role;
+    directLoginUrl?: string;
   } | null>(null);
   const [linkBusyId, setLinkBusyId] = useState<string | null>(null);
   const [copiedUserId, setCopiedUserId] = useState<string | null>(null);
@@ -141,7 +142,13 @@ export function UsersPage() {
         });
         toast.success(t('accountUpdated'));
       } else {
-        const created = await apiFetch<{ user: PublicUser }>('/api/users', {
+        const created = await apiFetch<{
+          user: PublicUser;
+          directLoginPath?: string;
+          directLoginUrl?: string;
+          directLoginRole?: Role;
+          publicAppUrl?: string;
+        }>('/api/users', {
           method: 'POST',
           role: activeRole,
           body: JSON.stringify({
@@ -154,12 +161,22 @@ export function UsersPage() {
           }),
         });
         toast.success(t('accountCreated'));
+        const resolvedRole = created.directLoginRole ?? form.roles.find((r) => r !== 'student') ?? form.roles[0];
+        const directUrl =
+          created.directLoginUrl ||
+          (created.directLoginPath
+            ? buildPublicPortalUrl(created.directLoginPath, {
+                serverPublicUrl: created.publicAppUrl || appData?.publicAppUrl,
+                currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+              })
+            : undefined);
         setCreatedCreds({
           userId: created.user.id,
           fullName: form.full_name,
           email: form.email,
           password: form.password,
-          role: form.roles[0],
+          role: resolvedRole,
+          directLoginUrl: directUrl,
         });
       }
       setModalOpen(false);
@@ -297,11 +314,13 @@ export function UsersPage() {
                         <p className="font-medium text-primary group-hover:underline">{u.full_name}</p>
                         <p className="text-xs text-muted-foreground">{u.email}</p>
                       </button>
-                      {isLinkable && (
+                      {isLinkable && (() => {
+                        const primaryRole = u.roles.find((r) => r !== 'student') ?? u.roles[0];
+                        return (
                         <button
                           type="button"
                           disabled={linkBusyId === u.id}
-                          onClick={() => handleCopyUserLoginLink(u.id, u.full_name, u.roles[0])}
+                          onClick={() => handleCopyUserLoginLink(u.id, u.full_name, primaryRole)}
                           title={t('copyUserLoginLinkTitle')}
                           className={cn(
                             'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0',
@@ -323,7 +342,8 @@ export function UsersPage() {
                             </>
                           )}
                         </button>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 },
@@ -498,10 +518,17 @@ export function UsersPage() {
             currentOrigin: typeof window !== 'undefined' ? window.location.origin : '',
           });
           const loginPageUrl = `${publicOrigin}/login/${createdCreds.role}`;
+          const shareLink = createdCreds.directLoginUrl || loginPageUrl;
           return (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">{t('shareCredentials')}</p>
               <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs">
+                {createdCreds.directLoginUrl && (
+                  <div>
+                    <span className="text-muted-foreground">{t('directLoginLink')}: </span>
+                    <span className="break-all font-semibold text-primary">{createdCreds.directLoginUrl}</span>
+                  </div>
+                )}
                 <div>
                   <span className="text-muted-foreground">{t('loginPage')}: </span>
                   <span className="break-all">{loginPageUrl}</span>
@@ -520,9 +547,26 @@ export function UsersPage() {
                   <Button
                     variant="secondary"
                     disabled={linkBusyId === createdCreds.userId}
-                    onClick={() =>
-                      handleCopyUserLoginLink(createdCreds.userId, createdCreds.fullName, createdCreds.role)
-                    }
+                    onClick={async () => {
+                      if (createdCreds.directLoginUrl && navigator.clipboard?.writeText) {
+                        try {
+                          await navigator.clipboard.writeText(createdCreds.directLoginUrl);
+                          setCopiedUserId(createdCreds.userId);
+                          toast.success(t('userLinkCopied', { name: createdCreds.fullName }));
+                          window.setTimeout(() => {
+                            setCopiedUserId((prev) => (prev === createdCreds.userId ? null : prev));
+                          }, 2500);
+                          return;
+                        } catch {
+                          // fallback to server issue + modal
+                        }
+                      }
+                      await handleCopyUserLoginLink(
+                        createdCreds.userId,
+                        createdCreds.fullName,
+                        createdCreds.role
+                      );
+                    }}
                   >
                     <Link2 className="size-4" />
                     {t('copyLoginLink')}
@@ -530,10 +574,14 @@ export function UsersPage() {
                 )}
                 <Button
                   variant="outline"
-                  onClick={() => {
-                    const text = `${loginPageUrl}\nEmail: ${createdCreds.email}\nPassword: ${createdCreds.password}`;
-                    navigator.clipboard?.writeText(text);
-                    toast.success(t('copied'));
+                  onClick={async () => {
+                    const text = `${shareLink}\nEmail: ${createdCreds.email}\nPassword: ${createdCreds.password}`;
+                    try {
+                      await navigator.clipboard?.writeText(text);
+                      toast.success(t('copied'));
+                    } catch {
+                      setManualLinkModal({ name: createdCreds.fullName, url: shareLink });
+                    }
                   }}
                 >
                   <Copy className="size-4" />
@@ -598,16 +646,30 @@ export function UsersPage() {
 
               <div className="flex flex-wrap justify-end gap-2 pt-2">
                 {canIssueLink && detailUser.is_active && detailUser.roles.length > 0 && (
-                  <Button
-                    variant="secondary"
-                    disabled={linkBusyId === detailUser.id}
-                    onClick={() =>
-                      handleCopyUserLoginLink(detailUser.id, detailUser.full_name, detailUser.roles[0])
-                    }
-                  >
-                    <Link2 className="size-3.5" />
-                    {t('copyLoginLink')}
-                  </Button>
+                  detailUser.roles.length === 1 ? (
+                    <Button
+                      variant="secondary"
+                      disabled={linkBusyId === detailUser.id}
+                      onClick={() =>
+                        handleCopyUserLoginLink(detailUser.id, detailUser.full_name, detailUser.roles[0])
+                      }
+                    >
+                      <Link2 className="size-3.5" />
+                      {t('copyLoginLink')}
+                    </Button>
+                  ) : (
+                    detailUser.roles.map((r) => (
+                      <Button
+                        key={r}
+                        variant="secondary"
+                        disabled={linkBusyId === detailUser.id}
+                        onClick={() => handleCopyUserLoginLink(detailUser.id, detailUser.full_name, r)}
+                      >
+                        <Link2 className="size-3.5" />
+                        {`${t('copyLoginLink')} (${roleLabel(r)})`}
+                      </Button>
+                    ))
+                  )
                 )}
                 {canIssueLink && (
                   <Button
