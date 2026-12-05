@@ -231,7 +231,7 @@ function ShellInner({ role }: { role: Role }) {
           src={CENTER_LOGO_URL}
           alt={t('appName')}
           referrerPolicy="no-referrer"
-          className="h-11 w-14 shrink-0 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-white/20"
+          className="size-12 shrink-0 rounded-xl bg-white p-1 object-contain shadow-soft ring-2 ring-gold/50"
         />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 font-display text-base font-semibold leading-tight truncate">

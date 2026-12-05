@@ -242,7 +242,7 @@ export function HomePage() {
               src={CENTER_LOGO_URL}
               alt={centerTitle}
               referrerPolicy="no-referrer"
-              className="h-11 w-14 shrink-0 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-white/25"
+              className="size-12 sm:size-14 shrink-0 rounded-xl bg-white p-1 object-contain shadow-soft ring-2 ring-gold/60"
             />
             <span className="font-display text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
               {t('appName')}
@@ -1193,9 +1193,17 @@ export function HomePage() {
       {/* Clean Grounded Footer */}
       <footer className="border-t border-border bg-card/70">
         <div className="mx-auto grid max-w-6xl gap-6 px-6 py-10 text-xs text-muted-foreground sm:grid-cols-2 lg:grid-cols-3">
-          <div className="space-y-1.5">
-            <p className="font-display text-base font-semibold text-foreground">{centerTitle}</p>
-            <p>{centerTagline}</p>
+          <div className="flex items-start gap-3">
+            <img
+              src={CENTER_LOGO_URL}
+              alt={centerTitle}
+              referrerPolicy="no-referrer"
+              className="size-12 shrink-0 rounded-xl bg-white p-1 object-contain shadow-soft ring-1 ring-border"
+            />
+            <div className="space-y-1.5">
+              <p className="font-display text-base font-semibold text-foreground">{centerTitle}</p>
+              <p>{centerTagline}</p>
+            </div>
           </div>
           <div className="space-y-2">
             <p className="flex items-center gap-2">

@@ -5022,7 +5022,7 @@ export function LiveStreamPage() {
                   src={CENTER_LOGO_URL}
                   alt={t('appName')}
                   referrerPolicy="no-referrer"
-                  className="mb-4 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
+                  className="mb-4 size-24 rounded-2xl bg-white p-1.5 object-contain shadow-lift ring-2 ring-gold/55"
                 />
                 <span className="inline-flex items-center gap-2 rounded-lg bg-rose-600/95 px-3 py-1 text-xs font-bold text-white">
                   <Mic className="size-3.5 animate-pulse" />
@@ -5109,7 +5109,7 @@ export function LiveStreamPage() {
               src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="mb-5 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-soft ring-1 ring-border"
+              className="mb-5 size-24 rounded-2xl bg-white p-1.5 object-contain shadow-soft ring-2 ring-primary/25"
             />
             <h3 className="font-display text-2xl font-semibold text-foreground">
               {t('streamOfflineAdminOnly')}
@@ -5166,7 +5166,7 @@ export function LiveStreamPage() {
                     src={CENTER_LOGO_URL}
                     alt={t('appName')}
                     referrerPolicy="no-referrer"
-                    className="mb-4 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
+                    className="mb-4 size-24 rounded-2xl bg-white p-1.5 object-contain shadow-lift ring-2 ring-gold/55"
                   />
                   <span className="inline-flex items-center gap-2 rounded-lg bg-emerald-600/95 px-3 py-1 text-xs font-bold text-white">
                     <Volume2 className="size-3.5 animate-pulse" />
@@ -5284,7 +5284,7 @@ export function LiveStreamPage() {
               src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="mb-5 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
+              className="mb-5 size-24 rounded-2xl bg-white p-1.5 object-contain shadow-lift ring-2 ring-gold/55"
             />
             <span className="inline-flex items-center gap-2 rounded-lg bg-rose-600/95 px-3 py-1 text-xs font-bold tracking-wider text-white">
               <Radio className="size-3.5 animate-pulse" />

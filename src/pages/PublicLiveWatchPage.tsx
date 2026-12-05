@@ -38,7 +38,7 @@ export function PublicLiveWatchPage() {
               src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="h-11 w-14 shrink-0 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-white/25"
+              className="size-12 sm:size-13 shrink-0 rounded-xl bg-white p-1 object-contain shadow-soft ring-2 ring-gold/60"
             />
             <span className="font-display text-lg font-semibold whitespace-nowrap">
               {t('appName')}

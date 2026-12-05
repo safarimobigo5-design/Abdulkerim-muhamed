@@ -326,7 +326,7 @@ export function LoginPage() {
               src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="h-16 w-22 rounded-2xl bg-white p-1 object-cover shadow-lift ring-1 ring-white/25"
+              className="size-20 rounded-2xl bg-white p-1.5 object-contain shadow-lift ring-2 ring-gold/55"
             />
             <span className="flex size-12 items-center justify-center rounded-xl bg-gold-gradient text-gold-foreground shadow-lift">
               <Icon className="size-6" />
@@ -363,7 +363,7 @@ export function LoginPage() {
                   src={CENTER_LOGO_URL}
                   alt={t('appName')}
                   referrerPolicy="no-referrer"
-                  className="h-11 w-14 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-border"
+                  className="size-12 rounded-xl bg-white p-1 object-contain shadow-soft ring-2 ring-primary/25"
                 />
                 <span className="flex size-10 items-center justify-center rounded-xl bg-secondary text-primary">
                   <Icon className="size-5" />

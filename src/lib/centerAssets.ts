@@ -4,7 +4,7 @@ import libraryKitabImg from '../assets/images/center_library_kitab_1795945922927
 import hifzCircleImg from '../assets/images/center_hifz_circle_1795945923383.jpg';
 import type { CenterPresetImageKey } from '../shared/types.ts';
 
-export const CENTER_LOGO_URL = '/assets/aistudio/image_4244b55a_67f1412b.jpg';
+export const CENTER_LOGO_URL = '/assets/aistudio/alfalah-logo.png';
 
 export const CENTER_PRESET_IMAGES: Record<CenterPresetImageKey, string> = {
   hero_classroom: heroClassroomImg,
