@@ -3,8 +3,11 @@ import {
   AlertTriangle,
   BarChart2,
   Camera,
+  Captions,
+  Check,
   CheckCircle2,
   CircleDot,
+  Copy,
   Download,
   ExternalLink,
   Gauge,
@@ -41,7 +44,11 @@ import { apiFetch, getStoredToken, useAppData, useToast } from '../lib/api.tsx';
 import { useE2ee } from '../lib/e2eeContext.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { notifyHostBroadcastState, useHostBroadcastEchoGuard } from '../lib/liveHostGuard.ts';
-import { LiveSocketClient, type LiveWsIncomingMessage } from '../lib/liveSocket.ts';
+import {
+  LiveSocketClient,
+  type LiveWsCaptionState,
+  type LiveWsIncomingMessage,
+} from '../lib/liveSocket.ts';
 import { isValidRole } from '../shared/roles.ts';
 import type { LiveStreamConfig, Role } from '../shared/types.ts';
 
@@ -55,12 +62,62 @@ type CameraQuality = 'sd' | 'hd' | 'fhd';
 
 const CAMERA_QUALITY_SPECS: Record<
   CameraQuality,
-  { width: number; height: number; frameRate: number; labelKey: string }
+  {
+    width: number;
+    height: number;
+    frameRate: number;
+    webrtcBitrate: number;
+    relayBitrate: number;
+    labelKey: string;
+  }
 > = {
-  sd: { width: 854, height: 480, frameRate: 24, labelKey: 'qualitySd' },
-  hd: { width: 1280, height: 720, frameRate: 30, labelKey: 'qualityHd' },
-  fhd: { width: 1920, height: 1080, frameRate: 30, labelKey: 'qualityFhd' },
+  sd: {
+    width: 854,
+    height: 480,
+    frameRate: 30,
+    webrtcBitrate: 1_500_000,
+    relayBitrate: 900_000,
+    labelKey: 'qualitySd',
+  },
+  hd: {
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    webrtcBitrate: 2_800_000,
+    relayBitrate: 1_800_000,
+    labelKey: 'qualityHd',
+  },
+  fhd: {
+    width: 1920,
+    height: 1080,
+    frameRate: 60,
+    webrtcBitrate: 4_500_000,
+    relayBitrate: 3_000_000,
+    labelKey: 'qualityFhd',
+  },
 };
+
+function applyVideoSenderEncoding(pc: RTCPeerConnection, quality: CameraQuality): void {
+  const spec = CAMERA_QUALITY_SPECS[quality];
+  for (const sender of pc.getSenders()) {
+    if (sender.track?.kind !== 'video') continue;
+    try {
+      const params = sender.getParameters();
+      const encodings =
+        Array.isArray(params.encodings) && params.encodings.length > 0 ? params.encodings : [{}];
+      encodings[0] = {
+        ...encodings[0],
+        maxBitrate: spec.webrtcBitrate,
+        maxFramerate: spec.frameRate,
+      };
+      params.encodings = encodings;
+      params.degradationPreference = 'maintain-resolution';
+      void sender.setParameters(params).catch(() => {});
+    } catch {
+      // browser may ignore certain RTCRtpEncodingParameters fields
+    }
+  }
+}
 
 const PEN_COLORS = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#ffffff'];
 const PEN_WIDTHS = [0.003, 0.006, 0.011];
@@ -182,19 +239,19 @@ const RECORDING_PRESET_SPECS: Record<
   }
 > = {
   compact: {
-    maxWidth: 640,
-    maxHeight: 360,
-    fps: 15,
-    videoBitsPerSecond: 260_000,
-    audioBitsPerSecond: 48_000,
+    maxWidth: 854,
+    maxHeight: 480,
+    fps: 24,
+    videoBitsPerSecond: 650_000,
+    audioBitsPerSecond: 64_000,
     labelKey: 'recordingPresetCompact',
   },
   standard: {
-    maxWidth: 854,
-    maxHeight: 480,
-    fps: 20,
-    videoBitsPerSecond: 520_000,
-    audioBitsPerSecond: 64_000,
+    maxWidth: 1280,
+    maxHeight: 720,
+    fps: 30,
+    videoBitsPerSecond: 1_600_000,
+    audioBitsPerSecond: 96_000,
     labelKey: 'recordingPresetStandard',
   },
 };
@@ -263,9 +320,36 @@ interface LivePollResponse {
   annotations?: LiveAnnotationStroke[];
   annotationRevision?: number;
   activePoll?: LivePollData | null;
+  captions?: LiveWsCaptionState;
   viewerMuted?: boolean;
   viewerStageAllowed?: boolean;
   isSelfHost?: boolean;
+}
+
+type CaptionLangOption = 'auto' | 'am-ET' | 'ar-SA' | 'en-US';
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: {
+    resultIndex: number;
+    results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+  }) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
+
+function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
 function isManagerRole(role: Role): boolean {
@@ -639,6 +723,17 @@ export function LiveStreamPage() {
   const [recordingPreset, setRecordingPreset] = useState<RecordingPreset>('compact');
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordings, setRecordings] = useState<RecordedClip[]>([]);
+  const [captionState, setCaptionState] = useState<LiveWsCaptionState>({
+    active: false,
+    language: 'auto',
+    interimText: '',
+    entries: [],
+  });
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
+  const [captionLang, setCaptionLang] = useState<CaptionLangOption>('auto');
+  const [captionBrowserFallback, setCaptionBrowserFallback] = useState(false);
+  const [showSubtitleOverlay, setShowSubtitleOverlay] = useState(true);
+  const [copiedCaptions, setCopiedCaptions] = useState(false);
 
   // Viewer broadcast state (Students & observing staff)
   const [hostActive, setHostActive] = useState(false);
@@ -753,6 +848,13 @@ export function LiveStreamPage() {
   const prevViewerStageAllowedRef = useRef(false);
   const hostWsRef = useRef<LiveSocketClient | null>(null);
   const viewerWsRef = useRef<LiveSocketClient | null>(null);
+  const transcriptBoxRef = useRef<HTMLDivElement | null>(null);
+  const captionLangRef = useRef<CaptionLangOption>('auto');
+  captionLangRef.current = captionLang;
+  const captionsEnabledRef = useRef(false);
+  captionsEnabledRef.current = captionsEnabled;
+  const captionFallbackRef = useRef(false);
+  captionFallbackRef.current = captionBrowserFallback;
   const viewerRelayPushCbRef = useRef<
     ((msg: Extract<LiveWsIncomingMessage, { type: 'relay-chunk' }>) => void) | null
   >(null);
@@ -886,10 +988,11 @@ export function LiveStreamPage() {
       if (!mimeType) return;
 
       try {
+        const qualitySpec = CAMERA_QUALITY_SPECS[universalHostStateRef.current.cameraQuality];
         const opts: MediaRecorderOptions = {
           mimeType,
-          ...(hasAudio ? { audioBitsPerSecond: 64_000 } : {}),
-          ...(hasVideo ? { videoBitsPerSecond: 650_000 } : {}),
+          ...(hasAudio ? { audioBitsPerSecond: 96_000 } : {}),
+          ...(hasVideo ? { videoBitsPerSecond: qualitySpec.relayBitrate } : {}),
         };
         const recorder = new MediaRecorder(stream, opts);
         relayRecorderRef.current = recorder;
@@ -1268,6 +1371,8 @@ export function LiveStreamPage() {
       notifyHostBroadcastState(false);
       setHostBroadcasting(false);
       setUniversalRelayRequested(false);
+      setCaptionsEnabled(false);
+      setCaptionBrowserFallback(false);
       setMicMuted(false);
       setCamOff(false);
       setPenEnabled(false);
@@ -1305,7 +1410,7 @@ export function LiveStreamPage() {
 
       if (mode === 'screen') {
         const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
+          video: { frameRate: { ideal: 30, max: 60 } },
           audio: false,
         });
         for (const aTr of displayStream.getAudioTracks()) {
@@ -1437,6 +1542,11 @@ export function LiveStreamPage() {
 
         const vTrack = stream.getVideoTracks()[0];
         if (vTrack) {
+          try {
+            vTrack.contentHint = effectiveMode === 'screen' ? 'detail' : 'motion';
+          } catch {
+            // ignore unsupported contentHint
+          }
           const st = vTrack.getSettings();
           if (st.deviceId && !deviceIdOverride) {
             setSelectedDeviceId(st.deviceId);
@@ -1542,6 +1652,13 @@ export function LiveStreamPage() {
       } catch {
         // camera may ignore certain constraints silently
       }
+    }
+    for (const pc of hostPcsRef.current.values()) {
+      applyVideoSenderEncoding(pc, nextQ);
+    }
+    if (stream && hostSessionIdRef.current) {
+      universalHostStateRef.current.cameraQuality = nextQ;
+      startHostRelay(stream, hostSessionIdRef.current, broadcastMode);
     }
     void apiFetch('/api/live/host/state', {
       method: 'POST',
@@ -1755,6 +1872,128 @@ export function LiveStreamPage() {
     } finally {
       setPollBusy(false);
     }
+  }
+
+  async function handleToggleCaptions(nextEnabled: boolean, overrideLang?: CaptionLangOption) {
+    if (!canEdit || !hostBroadcasting) return;
+    const targetLang = overrideLang ?? captionLangRef.current;
+    setCaptionsEnabled(nextEnabled);
+    if (!nextEnabled) {
+      setCaptionBrowserFallback(false);
+      hostWsRef.current?.send({ type: 'caption-control', active: false, language: targetLang });
+      try {
+        const res = await apiFetch<{ captions: LiveWsCaptionState }>('/api/live/captions', {
+          method: 'POST',
+          role: activeRole,
+          body: JSON.stringify({ action: 'stop', language: targetLang }),
+        });
+        if (res.captions) setCaptionState(res.captions);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        captions: LiveWsCaptionState;
+        hasGeminiKey?: boolean;
+      }>('/api/live/captions', {
+        method: 'POST',
+        role: activeRole,
+        body: JSON.stringify({ action: 'start', language: targetLang }),
+      });
+      if (res.captions) setCaptionState(res.captions);
+      if (res.hasGeminiKey === false) {
+        if (getSpeechRecognitionCtor()) {
+          setCaptionBrowserFallback(true);
+          hostWsRef.current?.send({
+            type: 'caption-control',
+            active: true,
+            language: targetLang,
+            mode: 'browser',
+          });
+        } else {
+          setCaptionsEnabled(false);
+          setCaptionBrowserFallback(false);
+          await apiFetch('/api/live/captions', {
+            method: 'POST',
+            role: activeRole,
+            body: JSON.stringify({ action: 'stop' }),
+          }).catch(() => {});
+          toast.error(t('captionErrorNotice'));
+        }
+      } else {
+        setCaptionBrowserFallback(false);
+        hostWsRef.current?.send({
+          type: 'caption-control',
+          active: true,
+          language: targetLang,
+          mode: 'gemini',
+        });
+      }
+    } catch (err) {
+      setCaptionsEnabled(false);
+      toast.error(err instanceof Error ? err.message : t('captionErrorNotice'));
+    }
+  }
+
+  async function handleCaptionLangChange(nextLang: CaptionLangOption) {
+    setCaptionLang(nextLang);
+    captionLangRef.current = nextLang;
+    if (hostBroadcasting && captionsEnabledRef.current) {
+      await handleToggleCaptions(true, nextLang);
+    }
+  }
+
+  async function handleClearCaptions() {
+    if (!canEdit) return;
+    try {
+      const res = await apiFetch<{ captions: LiveWsCaptionState }>('/api/live/captions', {
+        method: 'POST',
+        role: activeRole,
+        body: JSON.stringify({ action: 'clear' }),
+      });
+      if (res.captions) setCaptionState(res.captions);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleCopyTranscript() {
+    const text = captionState.entries.map((e) => e.text).join('\n');
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCaptions(true);
+      window.setTimeout(() => setCopiedCaptions(false), 1800);
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleDownloadTranscript() {
+    const text = captionState.entries
+      .map(
+        (e) =>
+          `[${new Date(e.ts).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })}] ${e.text}`
+      )
+      .join('\n');
+    if (!text) return;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `alfewz-live-transcript-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   async function handleToggleMuteViewer(payload: { userId?: string; muted: boolean; all?: boolean }) {
@@ -2448,20 +2687,62 @@ export function LiveStreamPage() {
     stopViewerRelay,
   ]);
 
-  // Fast offline check so waiting students notice immediately when Admin starts
+  // Fast offline/embed sync so waiting viewers & admins receive live stream start and live polls immediately
   useEffect(() => {
-    if (isLive) return;
-    const timer = window.setInterval(() => {
-      apiFetch<{ liveStream: LiveStreamConfig }>('/api/live-stream', { role: activeRole })
+    if (hostBroadcasting || (isLive && !resolvedEmbed.src)) return;
+    let cancelled = false;
+    const pollSync = () => {
+      apiFetch<LivePollResponse>(`/api/live/poll?peerId=${encodeURIComponent(viewerIdRef.current)}`, {
+        role: activeRole,
+      })
         .then((res) => {
-          if (res.liveStream?.is_live) {
+          if (cancelled) return;
+          if (res.activePoll !== undefined) setActivePoll(res.activePoll);
+          if (res.captions) setCaptionState(res.captions);
+          if (res.hostActive && !isLive) {
             void refresh();
           }
         })
         .catch(() => {});
+    };
+
+    const wsClient = new LiveSocketClient({
+      peerId: viewerIdRef.current,
+      token: getStoredToken(),
+      role: activeRole,
+      onMessage: (msg) => {
+        if (cancelled) return;
+        if (msg.type === 'poll-state') {
+          setActivePoll(msg.activePoll);
+        } else if (msg.type === 'caption-state') {
+          setCaptionState(msg.captions);
+        } else if (msg.type === 'host-state' && msg.hostActive && !isLive) {
+          void refresh();
+        }
+      },
+    });
+
+    pollSync();
+    const timer = window.setInterval(() => {
+      if (!isLive) {
+        apiFetch<{ liveStream: LiveStreamConfig }>('/api/live-stream', { role: activeRole })
+          .then((res) => {
+            if (!cancelled && res.liveStream?.is_live) {
+              void refresh();
+            }
+          })
+          .catch(() => {});
+      }
+      if (!wsClient.isOpen()) {
+        pollSync();
+      }
     }, 1500);
-    return () => window.clearInterval(timer);
-  }, [activeRole, isLive, refresh]);
+    return () => {
+      cancelled = true;
+      wsClient.close();
+      window.clearInterval(timer);
+    };
+  }, [activeRole, hostBroadcasting, isLive, refresh, resolvedEmbed.src]);
 
   // Host WebRTC signaling WebSocket + HTTP fallback polling loop
   useEffect(() => {
@@ -2537,6 +2818,7 @@ export function LiveStreamPage() {
         for (const track of activeTracks) {
           pc.addTrack(track, stream);
         }
+        applyVideoSenderEncoding(pc, universalHostStateRef.current.cameraQuality);
 
         pc.onicecandidate = (ev) => {
           if (ev.candidate) {
@@ -2807,6 +3089,7 @@ export function LiveStreamPage() {
           );
         }
         if (res.activePoll !== undefined) setActivePoll(res.activePoll);
+        if (res.captions) setCaptionState(res.captions);
         if (
           typeof res.annotationRevision === 'number' &&
           res.annotationRevision !== lastAnnRevRef.current &&
@@ -2833,6 +3116,25 @@ export function LiveStreamPage() {
           void handleHostSignal(msg.signal as LiveSignalMsg).catch(() => {});
         } else if (msg.type === 'av-demand' && msg.requested) {
           setUniversalRelayRequested(true);
+        } else if (msg.type === 'poll-state') {
+          setActivePoll(msg.activePoll);
+        } else if (msg.type === 'caption-state') {
+          setCaptionState(msg.captions);
+        } else if (msg.type === 'caption-error') {
+          if (msg.code === 'AI_CREDITS' && getSpeechRecognitionCtor()) {
+            setCaptionBrowserFallback(true);
+            hostWsRef.current?.send({
+              type: 'caption-control',
+              active: true,
+              language: captionLangRef.current,
+              mode: 'browser',
+            });
+          } else {
+            setCaptionsEnabled(false);
+            setCaptionBrowserFallback(false);
+            hostWsRef.current?.send({ type: 'caption-control', active: false });
+            toast.error(msg.message || t('captionErrorNotice'));
+          }
         }
       },
     });
@@ -2862,7 +3164,207 @@ export function LiveStreamPage() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(timer);
     };
-  }, [activeRole, canEdit, cleanupHostStagePeer, hostBroadcasting, startHostRelay]);
+  }, [activeRole, canEdit, cleanupHostStagePeer, hostBroadcasting, startHostRelay, t, toast]);
+
+  // Host live speech-to-text streaming (Gemini Live Audio 16kHz PCM, or browser SpeechRecognition fallback if GEMINI_API_KEY unavailable)
+  useEffect(() => {
+    if (!hostBroadcasting || !canEdit || !captionsEnabled || !localStream) {
+      return;
+    }
+    const sessionId = hostSessionIdRef.current;
+    if (!sessionId) return;
+
+    if (captionBrowserFallback) {
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor) return;
+      let cancelled = false;
+      const rec = new Ctor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = captionLang === 'auto' ? (lang === 'am' ? 'am-ET' : 'en-US') : captionLang;
+
+      const pushText = (interimText: string, finalText: string) => {
+        if (cancelled) return;
+        const ws = hostWsRef.current;
+        if (
+          ws &&
+          ws.isOpen() &&
+          ws.send({
+            type: 'caption-push',
+            sessionId,
+            language: captionLangRef.current,
+            interimText,
+            finalText,
+          })
+        ) {
+          return;
+        }
+        void apiFetch('/api/live/captions', {
+          method: 'POST',
+          role: activeRole,
+          body: JSON.stringify({
+            action: 'push',
+            language: captionLangRef.current,
+            interimText,
+            finalText,
+            mode: 'browser',
+          }),
+        }).catch(() => {});
+      };
+
+      rec.onresult = (ev) => {
+        if (cancelled || universalHostStateRef.current.micMuted) return;
+        let interim = '';
+        let finalBuf = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const item = ev.results[i];
+          const txt = item?.[0]?.transcript ?? '';
+          if (item?.isFinal) finalBuf += ` ${txt}`;
+          else interim += ` ${txt}`;
+        }
+        pushText(interim.trim(), finalBuf.trim());
+      };
+
+      rec.onerror = (ev) => {
+        if (cancelled) return;
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          setCaptionsEnabled(false);
+          toast.error(t('captionErrorNotice'));
+        }
+      };
+
+      rec.onend = () => {
+        if (!cancelled && captionsEnabledRef.current && hostActiveRef.current && captionFallbackRef.current) {
+          try {
+            rec.start();
+          } catch {
+            // ignore restart race
+          }
+        }
+      };
+
+      try {
+        rec.start();
+      } catch {
+        // ignore start error
+      }
+
+      return () => {
+        cancelled = true;
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      };
+    }
+
+    const audioTracks = localStream.getAudioTracks().filter((tr) => tr.readyState !== 'ended');
+    if (audioTracks.length === 0) return;
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    let cancelled = false;
+    let audioCtx: AudioContext | null = null;
+    let processor: ScriptProcessorNode | null = null;
+    let sourceNode: MediaStreamAudioSourceNode | null = null;
+    let silentGain: GainNode | null = null;
+    const pcmQueue: number[] = [];
+
+    try {
+      try {
+        audioCtx = new AudioCtx({ sampleRate: 16000 });
+      } catch {
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+      sourceNode = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+      processor = audioCtx.createScriptProcessor(2048, 1, 1);
+      silentGain = audioCtx.createGain();
+      silentGain.gain.setValueAtTime(0, audioCtx.currentTime);
+
+      const inputRate = audioCtx.sampleRate || 16000;
+      const ratio = Math.max(1, inputRate / 16000);
+      processor.onaudioprocess = (ev) => {
+        if (cancelled || !hostActiveRef.current || hostSessionIdRef.current !== sessionId) return;
+        const liveTracks = localStreamRef.current
+          ?.getAudioTracks()
+          .filter((tr) => tr.readyState !== 'ended' && tr.enabled);
+        if (universalHostStateRef.current.micMuted || !liveTracks || liveTracks.length === 0) {
+          return;
+        }
+        const input = ev.inputBuffer.getChannelData(0);
+        const outLen = Math.max(1, Math.floor(input.length / ratio));
+        for (let i = 0; i < outLen; i++) {
+          const idx = Math.min(input.length - 1, Math.floor(i * ratio));
+          const clamped = Math.max(-1, Math.min(1, input[idx]));
+          pcmQueue.push(clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff));
+        }
+        if (pcmQueue.length > 24_000) {
+          pcmQueue.splice(0, pcmQueue.length - 24_000);
+        }
+      };
+
+      sourceNode.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+    } catch {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (cancelled || !hostActiveRef.current || hostSessionIdRef.current !== sessionId) return;
+      if (pcmQueue.length < 1600) return;
+      const ws = hostWsRef.current;
+      if (!ws || !ws.isOpen()) return;
+      const count = Math.min(pcmQueue.length, 6400);
+      const samples = pcmQueue.splice(0, count);
+      const int16 = new Int16Array(samples);
+      const audioPcmB64 = encodeBytesBase64(new Uint8Array(int16.buffer));
+      ws.send({
+        type: 'caption-audio',
+        sessionId,
+        audioPcmB64,
+        language: captionLangRef.current,
+      });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      try {
+        processor?.disconnect();
+        sourceNode?.disconnect();
+        silentGain?.disconnect();
+        if (audioCtx) void audioCtx.close().catch(() => {});
+      } catch {
+        // ignore
+      }
+    };
+  }, [
+    activeRole,
+    canEdit,
+    captionBrowserFallback,
+    captionLang,
+    captionsEnabled,
+    hostBroadcasting,
+    lang,
+    localStream,
+    t,
+    toast,
+  ]);
+
+  useEffect(() => {
+    const el = transcriptBoxRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [captionState.entries.length, captionState.interimText]);
 
   // On-demand Host Universal AV Publisher (active only when non-WebRTC/non-MSE viewers pull /api/live/relay/av)
   useEffect(() => {
@@ -2959,7 +3461,10 @@ export function LiveStreamPage() {
           vEl.videoWidth > 0 &&
           vEl.videoHeight > 0
         ) {
-          const scale = Math.min(480 / vEl.videoWidth, 270 / vEl.videoHeight, 1);
+          const { cameraQuality: curQuality } = universalHostStateRef.current;
+          const targetMaxW = curMode === 'screen' || curQuality === 'fhd' ? 1280 : 960;
+          const targetMaxH = curMode === 'screen' || curQuality === 'fhd' ? 720 : 540;
+          const scale = Math.min(targetMaxW / vEl.videoWidth, targetMaxH / vEl.videoHeight, 1);
           const w = Math.max(16, Math.round(vEl.videoWidth * scale));
           const h = Math.max(16, Math.round(vEl.videoHeight * scale));
           if (canvas.width !== w || canvas.height !== h) {
@@ -2967,7 +3472,10 @@ export function LiveStreamPage() {
             canvas.height = h;
           }
           ctx2d.drawImage(vEl, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.56);
+          let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          if (dataUrl.length > 350_000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+          }
           const commaIdx = dataUrl.indexOf(',');
           if (commaIdx > 0) {
             frameB64 = dataUrl.slice(commaIdx + 1);
@@ -3013,7 +3521,7 @@ export function LiveStreamPage() {
     void pushFrameAndAudio();
     const timer = window.setInterval(() => {
       void pushFrameAndAudio();
-    }, 120);
+    }, 65);
 
     return () => {
       cancelled = true;
@@ -3341,6 +3849,7 @@ export function LiveStreamPage() {
           epoch: typeof res.relayEpoch === 'number' ? res.relayEpoch : 0,
         });
         if (res.activePoll !== undefined) setActivePoll(res.activePoll);
+        if (res.captions) setCaptionState(res.captions);
         if (
           typeof res.annotationRevision === 'number' &&
           res.annotationRevision !== lastAnnRevRef.current &&
@@ -3535,6 +4044,10 @@ export function LiveStreamPage() {
           viewerRelayPushCbRef.current?.(msg);
         } else if (msg.type === 'av-frame') {
           viewerAvPushCbRef.current?.(msg);
+        } else if (msg.type === 'poll-state') {
+          setActivePoll(msg.activePoll);
+        } else if (msg.type === 'caption-state') {
+          setCaptionState(msg.captions);
         }
       },
     });
@@ -4298,6 +4811,28 @@ export function LiveStreamPage() {
                   <PenTool className="size-4" />
                   {penEnabled ? t('penDrawOn') : t('penDrawOff')}
                 </Button>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label={t('captionLangLabel')}
+                    value={captionLang}
+                    onChange={(e) => void handleCaptionLangChange(e.target.value as CaptionLangOption)}
+                    className="h-9 max-w-[165px] rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground"
+                  >
+                    <option value="auto">{t('captionLangAuto')}</option>
+                    <option value="am-ET">{t('captionLangAm')}</option>
+                    <option value="ar-SA">{t('captionLangAr')}</option>
+                    <option value="en-US">{t('captionLangEn')}</option>
+                  </select>
+                  <Button
+                    type="button"
+                    variant={captionsEnabled ? 'primary' : 'outline'}
+                    onClick={() => void handleToggleCaptions(!captionsEnabled)}
+                    className={captionsEnabled ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''}
+                  >
+                    <Captions className="size-4" />
+                    {captionsEnabled ? t('captionsOn') : t('captionsOff')}
+                  </Button>
+                </div>
               </>
             )}
           </div>
@@ -4558,6 +5093,15 @@ export function LiveStreamPage() {
                 </span>
               )}
             </div>
+            {showSubtitleOverlay &&
+              captionState.active &&
+              (captionState.interimText || captionState.entries[captionState.entries.length - 1]?.text) && (
+                <div className="pointer-events-none absolute inset-x-4 bottom-4 z-10 flex justify-center">
+                  <p className="max-w-[92%] rounded-xl bg-black/80 px-3.5 py-2 text-center text-xs font-medium leading-relaxed text-white shadow-lift backdrop-blur md:text-sm">
+                    {captionState.interimText || captionState.entries[captionState.entries.length - 1]?.text}
+                  </p>
+                </div>
+              )}
           </div>
         ) : !isLive ? (
           <div className="flex flex-col items-center justify-center bg-muted/30 px-6 py-16 text-center">
@@ -4658,6 +5202,15 @@ export function LiveStreamPage() {
                   </span>
                 )}
               </div>
+              {showSubtitleOverlay &&
+                captionState.active &&
+                (captionState.interimText || captionState.entries[captionState.entries.length - 1]?.text) && (
+                  <div className="pointer-events-none absolute inset-x-4 bottom-14 z-10 flex justify-center">
+                    <p className="max-w-[92%] rounded-xl bg-black/80 px-3.5 py-2 text-center text-xs font-medium leading-relaxed text-white shadow-lift backdrop-blur md:text-sm">
+                      {captionState.interimText || captionState.entries[captionState.entries.length - 1]?.text}
+                    </p>
+                  </div>
+                )}
               {needsUnmute && !viewerEchoGuarded && (
                 <button
                   type="button"
@@ -4772,6 +5325,92 @@ export function LiveStreamPage() {
           </div>
         )}
       </Card>
+
+      {(captionState.active || captionState.entries.length > 0 || (canEdit && hostBroadcasting)) && (
+        <Card className="space-y-3 border-emerald-500/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Captions className="size-4 text-primary" />
+              <h3 className="font-display text-base font-semibold text-foreground">
+                {t('liveCaptionsTitle')}
+              </h3>
+              {captionState.active && (
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-600/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-600" />
+                  LIVE
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canEdit && hostBroadcasting && (
+                <Button
+                  type="button"
+                  variant={captionsEnabled ? 'primary' : 'outline'}
+                  onClick={() => void handleToggleCaptions(!captionsEnabled)}
+                  className={captionsEnabled ? 'bg-emerald-600 text-white hover:bg-emerald-700' : ''}
+                >
+                  <Captions className="size-4" />
+                  {captionsEnabled ? t('captionsOn') : t('captionsOff')}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowSubtitleOverlay((v) => !v)}
+              >
+                <Captions className="size-3.5" />
+                {showSubtitleOverlay ? t('captionShowSubtitles') : t('captionHideSubtitles')}
+              </Button>
+              {captionState.entries.length > 0 && (
+                <>
+                  <Button type="button" variant="outline" onClick={() => void handleCopyTranscript()}>
+                    {copiedCaptions ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                    {copiedCaptions ? t('captionCopiedNotice') : t('captionCopyBtn')}
+                  </Button>
+                  <Button type="button" variant="outline" onClick={handleDownloadTranscript}>
+                    <Download className="size-3.5" />
+                    {t('captionDownloadBtn')}
+                  </Button>
+                  {canEdit && (
+                    <Button type="button" variant="outline" onClick={() => void handleClearCaptions()}>
+                      <Trash2 className="size-3.5" />
+                      {t('captionClearBtn')}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+          <div
+            ref={transcriptBoxRef}
+            className="max-h-60 space-y-2 overflow-y-auto rounded-xl border border-border bg-muted/20 p-4 text-sm leading-relaxed"
+          >
+            {captionState.entries.length === 0 && !captionState.interimText ? (
+              <p className="text-xs italic text-muted-foreground">
+                {captionState.active ? t('captionListeningNote') : t('captionEmptyNote')}
+              </p>
+            ) : (
+              <>
+                {captionState.entries.map((entry) => (
+                  <p key={entry.id} className="text-foreground">
+                    <span className="mr-2 font-mono text-[11px] text-muted-foreground">
+                      {new Date(entry.ts).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </span>
+                    <span>{entry.text}</span>
+                  </p>
+                ))}
+                {captionState.interimText && (
+                  <p className="italic text-primary">{captionState.interimText}</p>
+                )}
+              </>
+            )}
+          </div>
+        </Card>
+      )}
 
       {canEdit &&
         hostBroadcasting &&

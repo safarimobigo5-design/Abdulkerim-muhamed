@@ -21,10 +21,37 @@ export interface LiveWsSignalPayload {
   ts: number;
 }
 
+export interface LiveWsPollData {
+  id: string;
+  question: string;
+  isOpen: boolean;
+  createdAt: string;
+  totalVotes: number;
+  myVote: string | null;
+  options: Array<{ id: string; text: string; votes: number }>;
+}
+
+export interface LiveWsCaptionEntry {
+  id: string;
+  text: string;
+  ts: number;
+}
+
+export interface LiveWsCaptionState {
+  active: boolean;
+  language: string;
+  interimText: string;
+  entries: LiveWsCaptionEntry[];
+  engine?: 'gemini' | 'browser' | null;
+}
+
 export type LiveWsIncomingMessage =
   | { type: 'pong' }
   | { type: 'av-demand'; requested: boolean }
   | { type: 'signal'; signal: LiveWsSignalPayload }
+  | { type: 'poll-state'; activePoll: LiveWsPollData | null }
+  | { type: 'caption-state'; captions: LiveWsCaptionState }
+  | { type: 'caption-error'; code?: string; message: string }
   | {
       type: 'host-state';
       hostActive: boolean;

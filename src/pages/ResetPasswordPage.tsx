@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch } from '../components/ui.tsx';
 import { apiFetch, getStoredToken, useToast } from '../lib/api.tsx';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
@@ -9,10 +9,11 @@ export function ResetPasswordPage() {
   const { t } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { firebaseUser, connectGoogle } = useFirebase();
   const hasSession = Boolean(getStoredToken());
 
-  const [email, setEmail] = useState(firebaseUser?.email ?? '');
+  const [email, setEmail] = useState(searchParams.get('email') ?? firebaseUser?.email ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -51,7 +52,14 @@ export function ResetPasswordPage() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('popup-closed-by-user')) toast.error(msg);
+      if (msg.includes('auth/unauthorized-domain')) {
+        const domain = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        toast.error(t('googleDomainError', { domain }));
+      } else if (msg.includes('auth/popup-blocked')) {
+        toast.error(t('googlePopupBlocked'));
+      } else if (!msg.includes('popup-closed-by-user') && msg !== 'REDIRECTING_GOOGLE') {
+        toast.error(msg);
+      }
     } finally {
       setBusy(false);
     }

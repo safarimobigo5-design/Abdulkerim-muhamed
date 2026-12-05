@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BarChart2,
+  Captions,
+  Check,
+  Copy,
+  Download,
   Gauge,
   Maximize2,
   MicOff,
@@ -14,7 +19,12 @@ import { LivePenCanvas, type LiveAnnotationStroke } from './LivePenCanvas.tsx';
 import { Card } from './ui.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { useHostBroadcastEchoGuard } from '../lib/liveHostGuard.ts';
-import { LiveSocketClient, type LiveWsIncomingMessage } from '../lib/liveSocket.ts';
+import {
+  LiveSocketClient,
+  type LiveWsCaptionState,
+  type LiveWsIncomingMessage,
+  type LiveWsPollData,
+} from '../lib/liveSocket.ts';
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
@@ -68,6 +78,8 @@ interface PublicPollResponse {
   viewerCount?: number;
   annotations?: LiveAnnotationStroke[];
   annotationRevision?: number;
+  activePoll?: LiveWsPollData | null;
+  captions?: LiveWsCaptionState;
 }
 
 function resolveEmbedPlayer(
@@ -153,6 +165,17 @@ export function PublicLivePlayer({
   const [universalFrameUrl, setUniversalFrameUrl] = useState<string | null>(null);
   const [needsUnmute, setNeedsUnmute] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [activePoll, setActivePoll] = useState<LiveWsPollData | null>(null);
+  const [pollBusy, setPollBusy] = useState(false);
+  const [captionState, setCaptionState] = useState<LiveWsCaptionState>({
+    active: false,
+    language: 'auto',
+    interimText: '',
+    entries: [],
+  });
+  const [showSubtitleOverlay, setShowSubtitleOverlay] = useState(true);
+  const [copiedCaptions, setCopiedCaptions] = useState(false);
+  const transcriptBoxRef = useRef<HTMLDivElement | null>(null);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const hostInBrowser = useHostBroadcastEchoGuard();
   const [allowEchoPreview, setAllowEchoPreview] = useState(false);
@@ -612,6 +635,12 @@ export function PublicLivePlayer({
           lastAnnRevRef.current = res.annotationRevision;
           setAnnotations(res.annotations);
         }
+        if (res.activePoll !== undefined) {
+          setActivePoll(res.activePoll);
+        }
+        if (res.captions) {
+          setCaptionState(res.captions);
+        }
 
         if (!res.liveStream?.is_live || !res.hostActive || Boolean(res.liveStream?.embed_url)) {
           viewerWaitingSinceRef.current = 0;
@@ -789,6 +818,10 @@ export function PublicLivePlayer({
           viewerRelayPushCbRef.current?.(msg);
         } else if (msg.type === 'av-frame') {
           viewerAvPushCbRef.current?.(msg);
+        } else if (msg.type === 'poll-state') {
+          setActivePoll(msg.activePoll);
+        } else if (msg.type === 'caption-state') {
+          setCaptionState(msg.captions);
         }
       },
     });
@@ -1244,10 +1277,83 @@ export function PublicLivePlayer({
     };
   }, [hostActive, isLive, resolvedEmbed.src, universalActive]);
 
-  const isStreamShowing = Boolean(resolvedEmbed.src || (isLive && hostActive));
+  const handleVotePoll = async (optionId: string) => {
+    if (pollBusy) return;
+    setPollBusy(true);
+    try {
+      const resp = await fetch('/api/live/public/poll-vote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ peerId: guestIdRef.current, optionId }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { activePoll?: LiveWsPollData | null };
+        if (data.activePoll !== undefined) setActivePoll(data.activePoll);
+      }
+    } catch {
+      // ignore transient vote failure
+    } finally {
+      setPollBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const el = transcriptBoxRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [captionState.entries.length, captionState.interimText]);
+
+  const handleCopyTranscript = async () => {
+    const text = captionState.entries.map((e) => e.text).join('\n');
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCaptions(true);
+      window.setTimeout(() => setCopiedCaptions(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleDownloadTranscript = () => {
+    const text = captionState.entries
+      .map(
+        (e) =>
+          `[${new Date(e.ts).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })}] ${e.text}`
+      )
+      .join('\n');
+    if (!text) return;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `alfewz-live-transcript-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const isStreamShowing = Boolean(
+    resolvedEmbed.src ||
+      (isLive && hostActive) ||
+      activePoll ||
+      captionState.active ||
+      captionState.entries.length > 0
+  );
   if (hideWhenOffline && (!initialLoaded || !isStreamShowing)) {
     return null;
   }
+
+  const latestSubtitle =
+    captionState.interimText ||
+    captionState.entries[captionState.entries.length - 1]?.text ||
+    '';
 
   const title = lang === 'en' ? streamMeta.title_en : streamMeta.title_am;
 
@@ -1358,6 +1464,13 @@ export function PublicLivePlayer({
                 </span>
               )}
             </div>
+            {showSubtitleOverlay && captionState.active && latestSubtitle && (
+              <div className="pointer-events-none absolute inset-x-4 bottom-14 z-10 flex justify-center">
+                <p className="max-w-[92%] rounded-xl bg-black/80 px-3.5 py-2 text-center text-xs font-medium leading-relaxed text-white shadow-lift backdrop-blur md:text-sm">
+                  {latestSubtitle}
+                </p>
+              </div>
+            )}
             {needsUnmute && !viewerEchoGuarded && (
               <button
                 type="button"
@@ -1431,6 +1544,145 @@ export function PublicLivePlayer({
           <p className="mt-1.5 max-w-md text-xs opacity-90 md:text-sm">
             {hostActive ? t('viewerConnectingStream') : t('publicLiveOfflineNote')}
           </p>
+        </div>
+      )}
+      {activePoll && (
+        <div className="space-y-3 border-t border-border bg-muted/20 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BarChart2 className="size-4 text-primary" />
+              <span className="font-display text-sm font-semibold text-foreground">
+                {t('livePollTitle')}
+              </span>
+            </div>
+            <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+              {activePoll.totalVotes} {t('pollVotes')}
+              {!activePoll.isOpen ? ` · ${t('pollClosed')}` : ''}
+            </span>
+          </div>
+          <p className="text-sm font-semibold text-foreground">{activePoll.question}</p>
+          <div className="space-y-2">
+            {activePoll.options.map((opt) => {
+              const pct =
+                activePoll.totalVotes > 0
+                  ? Math.round((opt.votes / activePoll.totalVotes) * 100)
+                  : 0;
+              const isMine = activePoll.myVote === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={pollBusy || !activePoll.isOpen}
+                  onClick={() => void handleVotePoll(opt.id)}
+                  className={`relative w-full overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors ${
+                    isMine
+                      ? 'border-primary bg-primary/10 font-semibold'
+                      : 'border-border bg-card hover:bg-muted/60'
+                  } disabled:cursor-default`}
+                >
+                  <div
+                    className="pointer-events-none absolute inset-y-0 left-0 bg-primary/15 transition-all duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                  <div className="relative flex items-center justify-between gap-2">
+                    <span>
+                      {opt.text}
+                      {isMine && (
+                        <span className="ml-2 rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground">
+                          {t('votedBadge')}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      {pct}% ({opt.votes})
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {(captionState.active || captionState.entries.length > 0) && (
+        <div className="space-y-3 border-t border-border bg-muted/15 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Captions className="size-4 text-primary" />
+              <span className="font-display text-sm font-semibold text-foreground">
+                {t('liveCaptionsTitle')}
+              </span>
+              {captionState.active && (
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-600/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-600" />
+                  LIVE
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSubtitleOverlay((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  showSubtitleOverlay
+                    ? 'border-primary/40 bg-primary/10 text-primary'
+                    : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Captions className="size-3.5" />
+                {showSubtitleOverlay ? t('captionShowSubtitles') : t('captionHideSubtitles')}
+              </button>
+              {captionState.entries.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyTranscript()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted"
+                  >
+                    {copiedCaptions ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                    {copiedCaptions ? t('captionCopiedNotice') : t('captionCopyBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadTranscript}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted"
+                  >
+                    <Download className="size-3.5" />
+                    {t('captionDownloadBtn')}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div
+            ref={transcriptBoxRef}
+            className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-border bg-card p-3.5 text-sm leading-relaxed"
+          >
+            {captionState.entries.length === 0 && !captionState.interimText ? (
+              <p className="text-xs italic text-muted-foreground">
+                {captionState.active ? t('captionListeningNote') : t('captionEmptyNote')}
+              </p>
+            ) : (
+              <>
+                {captionState.entries.map((entry) => (
+                  <p key={entry.id} className="text-foreground">
+                    <span className="mr-2 font-mono text-[11px] text-muted-foreground">
+                      {new Date(entry.ts).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </span>
+                    <span>{entry.text}</span>
+                  </p>
+                ))}
+                {captionState.interimText && (
+                  <p className="italic text-primary">
+                    {captionState.interimText}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
     </Card>

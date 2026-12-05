@@ -6,7 +6,13 @@ import http from 'node:http';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
-import { analyzeStudentNotes, prioritizeFollowupCases } from './server/ai.ts';
+import {
+  analyzeStudentNotes,
+  hasGeminiApiKey,
+  prioritizeFollowupCases,
+  startLiveTranscriptionSession,
+  type LiveTranscriptionHandle,
+} from './server/ai.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
 import {
@@ -221,20 +227,73 @@ function getServerPublicAppUrl(db: ReturnType<typeof loadDb>, req?: Request): st
   });
 }
 
-async function verifyFirebaseIdToken(
-  idToken: string
-): Promise<{ email: string; emailVerified: boolean; displayName?: string; localId?: string } | null> {
+type ServerFirebaseConfig = {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
+};
+
+function getServerFirebaseConfigOverride(): Partial<ServerFirebaseConfig> | null {
+  const apiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
+  const authDomain = (process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+  const projectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  if (!apiKey || !authDomain || !projectId) return null;
+  const storageBucket = (process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+  const messagingSenderId = (
+    process.env.FIREBASE_MESSAGING_SENDER_ID ||
+    process.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    ''
+  ).trim();
+  const appId = (process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || '').trim();
+  const firestoreDatabaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.VITE_FIREBASE_DATABASE_ID ||
+    ''
+  ).trim();
+  return {
+    apiKey,
+    authDomain,
+    projectId,
+    ...(storageBucket ? { storageBucket } : {}),
+    ...(messagingSenderId ? { messagingSenderId } : {}),
+    ...(appId ? { appId } : {}),
+    ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
+  };
+}
+
+function getServerFirebaseConfig(): ServerFirebaseConfig {
   const cfgPath = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
   ].find((p) => fs.existsSync(p));
-  if (!cfgPath) return null;
-  let cfg: { apiKey?: string } = {};
-  try {
-    cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
-  } catch {
-    return null;
+  let fileCfg: ServerFirebaseConfig = {};
+  if (cfgPath) {
+    try {
+      fileCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as ServerFirebaseConfig;
+    } catch {
+      fileCfg = {};
+    }
   }
+  const override = getServerFirebaseConfigOverride();
+  return override ? { ...fileCfg, ...override } : fileCfg;
+}
+
+function injectFirebaseRuntimeOverride(html: string): string {
+  const override = getServerFirebaseConfigOverride();
+  if (!override) return html;
+  const serialized = JSON.stringify(override).replace(/</g, '\\u003c');
+  const scriptTag = `<script>window.__ALFEWZ_FIREBASE_CONFIG__=${serialized};</script>`;
+  return html.includes('</head>') ? html.replace('</head>', `${scriptTag}</head>`) : `${scriptTag}${html}`;
+}
+
+async function verifyFirebaseIdToken(
+  idToken: string
+): Promise<{ email: string; emailVerified: boolean; displayName?: string; localId?: string } | null> {
+  const cfg = getServerFirebaseConfig();
   if (!cfg.apiKey) return null;
   const lookupRes = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
@@ -486,6 +545,41 @@ let liveAllowAllStage = false;
 const liveStageAllowedUserIds = new Set<string>();
 const liveStageDeniedUserIds = new Set<string>();
 
+interface LiveCaptionEntry {
+  id: string;
+  text: string;
+  ts: number;
+}
+
+const ALLOWED_CAPTION_LANGS = new Set(['auto', 'am-ET', 'ar-SA', 'en-US']);
+
+const liveCaptions = {
+  active: false,
+  sessionId: '',
+  language: 'auto',
+  interimText: '',
+  entries: [] as LiveCaptionEntry[],
+  engine: null as 'gemini' | 'browser' | null,
+  session: null as LiveTranscriptionHandle | null,
+  sessionPromise: null as Promise<LiveTranscriptionHandle | null> | null,
+  lastFinalAt: 0,
+};
+
+function normalizeCaptionLang(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return ALLOWED_CAPTION_LANGS.has(s) ? s : 'auto';
+}
+
+function serializeLiveCaptions() {
+  return {
+    active: liveCaptions.active,
+    language: liveCaptions.language,
+    interimText: liveCaptions.interimText,
+    entries: liveCaptions.entries.slice(-80),
+    engine: liveCaptions.engine,
+  };
+}
+
 function isViewerStageAllowed(userId: string): boolean {
   if (liveMuteAllViewers || liveMutedUserIds.has(userId) || liveStageDeniedUserIds.has(userId)) {
     return false;
@@ -617,6 +711,145 @@ function broadcastToLiveViewers(data: unknown, opts?: { avOnly?: boolean }): voi
   }
 }
 
+function broadcastLivePollState(): void {
+  for (const client of wsLiveClients.values()) {
+    sendWsJson(client.ws, {
+      type: 'poll-state',
+      activePoll: serializeLivePoll(liveActivePoll, client.userId),
+    });
+  }
+}
+
+function broadcastLiveCaptions(): void {
+  const payload = {
+    type: 'caption-state',
+    captions: serializeLiveCaptions(),
+  };
+  for (const client of wsLiveClients.values()) {
+    sendWsJson(client.ws, payload);
+  }
+}
+
+function notifyHostCaptionError(code: string, message: string): void {
+  const hostSockets = wsLiveByPeerId.get('host');
+  if (!hostSockets) return;
+  for (const sock of hostSockets) {
+    sendWsJson(sock, { type: 'caption-error', code, message });
+  }
+}
+
+function appendCaptionFinalText(raw: string): void {
+  const text = raw.replace(/\s+/g, ' ').trim();
+  liveCaptions.interimText = '';
+  if (!text) return;
+  const now = Date.now();
+  const prev = liveCaptions.entries[liveCaptions.entries.length - 1];
+  const prevEndsSentence = prev ? /[.!?።؟\n]$/.test(prev.text) : true;
+  if (
+    prev &&
+    now - liveCaptions.lastFinalAt <= 4500 &&
+    !prevEndsSentence &&
+    prev.text.length + 1 + text.length <= 160
+  ) {
+    prev.text = `${prev.text} ${text}`;
+    prev.ts = now;
+  } else {
+    liveCaptions.entries.push({
+      id: makeId('cap'),
+      text: text.slice(0, 400),
+      ts: now,
+    });
+    if (liveCaptions.entries.length > 80) {
+      liveCaptions.entries.splice(0, liveCaptions.entries.length - 80);
+    }
+  }
+  liveCaptions.lastFinalAt = now;
+}
+
+function closeLiveCaptionAiSession(): void {
+  const cur = liveCaptions.session;
+  liveCaptions.session = null;
+  liveCaptions.sessionPromise = null;
+  if (cur) {
+    try {
+      cur.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function stopLiveCaptionSession(keepEntries = true): void {
+  closeLiveCaptionAiSession();
+  liveCaptions.active = false;
+  liveCaptions.interimText = '';
+  liveCaptions.engine = null;
+  if (!keepEntries) {
+    liveCaptions.entries = [];
+    liveCaptions.lastFinalAt = 0;
+  }
+  broadcastLiveCaptions();
+}
+
+async function ensureLiveCaptionSession(language: string): Promise<LiveTranscriptionHandle | null> {
+  const cleanLang = normalizeCaptionLang(language);
+  if (liveCaptions.session && liveCaptions.language === cleanLang) {
+    return liveCaptions.session;
+  }
+  if (liveCaptions.session && liveCaptions.language !== cleanLang) {
+    closeLiveCaptionAiSession();
+  }
+  liveCaptions.language = cleanLang;
+  if (!hasGeminiApiKey()) {
+    notifyHostCaptionError('AI_CREDITS', 'GEMINI_API_KEY is not configured');
+    return null;
+  }
+  if (liveCaptions.sessionPromise) {
+    return liveCaptions.sessionPromise;
+  }
+  const targetLang = cleanLang;
+  const targetSessionId = liveBroadcast.sessionId;
+  const promise = startLiveTranscriptionSession({
+    languageCode: targetLang === 'auto' ? '' : targetLang,
+    onInterim: (text) => {
+      if (!liveCaptions.active || liveBroadcast.sessionId !== targetSessionId) return;
+      liveCaptions.interimText = text.replace(/\s+/g, ' ').trim().slice(0, 260);
+      broadcastLiveCaptions();
+    },
+    onFinal: (text) => {
+      if (!liveCaptions.active || liveBroadcast.sessionId !== targetSessionId) return;
+      appendCaptionFinalText(text);
+      broadcastLiveCaptions();
+    },
+    onError: (err) => {
+      closeLiveCaptionAiSession();
+      notifyHostCaptionError(err.code || 'CAPTION_FAILED', err.message || 'Live transcription error');
+    },
+    onClose: () => {
+      liveCaptions.session = null;
+      liveCaptions.sessionPromise = null;
+    },
+  })
+    .then((handle) => {
+      liveCaptions.sessionPromise = null;
+      if (!liveCaptions.active || !liveBroadcast.active || liveBroadcast.sessionId !== targetSessionId) {
+        handle.close();
+        return null;
+      }
+      liveCaptions.session = handle;
+      liveCaptions.engine = 'gemini';
+      return handle;
+    })
+    .catch((err: unknown) => {
+      liveCaptions.sessionPromise = null;
+      const e = err as Error & { code?: string };
+      notifyHostCaptionError(e?.code || 'CAPTION_FAILED', e?.message || 'Could not start live transcription');
+      return null;
+    });
+  liveCaptions.sessionPromise = promise;
+  return promise;
+}
+
 function notifyHostAvDemand(): void {
   const hostSockets = wsLiveByPeerId.get('host');
   if (!hostSockets) return;
@@ -688,6 +921,7 @@ function stopNativeBroadcast(): void {
   liveBroadcast.hostMicMuted = false;
   liveSignals.delete('host');
   clearLiveRelay();
+  stopLiveCaptionSession(true);
   liveAnnotations.length = 0;
   liveAnnotationRev += 1;
   liveAllowAllStage = false;
@@ -5009,6 +5243,7 @@ async function startServer() {
           liveSignals.delete(vid);
         }
         clearLiveRelay();
+        stopLiveCaptionSession(false);
         liveBroadcast.sessionId = makeId('lsess');
         liveBroadcast.startedAt = Date.now();
       }
@@ -5242,7 +5477,7 @@ async function startServer() {
       const b64Regex = /^[A-Za-z0-9+/=]+$/;
 
       if (typeof frameB64 === 'string' && frameB64.length > 0) {
-        if (frameB64.length > 400_000 || !b64Regex.test(frameB64)) {
+        if (frameB64.length > 750_000 || !b64Regex.test(frameB64)) {
           res.status(400).json({ error: 'Invalid frame payload' });
           return;
         }
@@ -5464,6 +5699,7 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid poll action' });
       return;
     }
+    broadcastLivePollState();
     res.json({ ok: true, activePoll: serializeLivePoll(liveActivePoll, user.id) });
   });
 
@@ -5483,7 +5719,105 @@ async function startServer() {
       return;
     }
     liveActivePoll.votesByUser[user.id] = optionId;
+    broadcastLivePollState();
     res.json({ ok: true, activePoll: serializeLivePoll(liveActivePoll, user.id) });
+  });
+
+  app.post('/api/live/public/poll-vote', (req, res) => {
+    const { peerId, optionId } = (req.body ?? {}) as { peerId?: string; optionId?: string };
+    const cleanPeer = typeof peerId === 'string' ? peerId.trim() : '';
+    if (!isGuestPeerId(cleanPeer)) {
+      res.status(400).json({ error: 'Invalid guest peerId' });
+      return;
+    }
+    if (liveMuteAllViewers) {
+      res.status(403).json({ error: 'Muted by Admin' });
+      return;
+    }
+    if (!liveActivePoll || !liveActivePoll.isOpen) {
+      res.status(400).json({ error: 'No open poll' });
+      return;
+    }
+    if (!optionId || !liveActivePoll.options.some((o) => o.id === optionId)) {
+      res.status(400).json({ error: 'Valid poll option required' });
+      return;
+    }
+    liveActivePoll.votesByUser[cleanPeer] = optionId;
+    broadcastLivePollState();
+    res.json({ ok: true, activePoll: serializeLivePoll(liveActivePoll, cleanPeer) });
+  });
+
+  app.post('/api/live/captions', requireAuth, async (req: AuthedRequest, res) => {
+    const role = req.activeRole!;
+    if (!isLiveStreamManager(role)) {
+      res.status(403).json({ error: 'Only Admin or Owner can manage live captions' });
+      return;
+    }
+    const { action, language, interimText, finalText, mode } = (req.body ?? {}) as {
+      action?: 'start' | 'stop' | 'clear' | 'push';
+      language?: string;
+      interimText?: string;
+      finalText?: string;
+      mode?: 'gemini' | 'browser';
+    };
+    const nextLang = language ? normalizeCaptionLang(language) : liveCaptions.language;
+    if (action === 'clear') {
+      liveCaptions.interimText = '';
+      liveCaptions.entries = [];
+      liveCaptions.lastFinalAt = 0;
+      broadcastLiveCaptions();
+      res.json({ ok: true, captions: serializeLiveCaptions() });
+      return;
+    }
+    if (action === 'stop') {
+      stopLiveCaptionSession(true);
+      res.json({ ok: true, captions: serializeLiveCaptions() });
+      return;
+    }
+    if (action === 'start') {
+      if (!liveBroadcast.active) {
+        res.status(409).json({ error: 'Broadcast is not active' });
+        return;
+      }
+      liveCaptions.active = true;
+      liveCaptions.sessionId = liveBroadcast.sessionId;
+      liveCaptions.language = nextLang;
+      if (mode === 'browser') {
+        closeLiveCaptionAiSession();
+        liveCaptions.engine = 'browser';
+      } else {
+        await ensureLiveCaptionSession(nextLang);
+      }
+      broadcastLiveCaptions();
+      res.json({
+        ok: true,
+        captions: serializeLiveCaptions(),
+        hasGeminiKey: hasGeminiApiKey(),
+      });
+      return;
+    }
+    if (action === 'push') {
+      if (!liveBroadcast.active) {
+        res.status(409).json({ error: 'Broadcast is not active' });
+        return;
+      }
+      liveCaptions.active = true;
+      liveCaptions.sessionId = liveBroadcast.sessionId;
+      liveCaptions.language = nextLang;
+      if (!liveCaptions.engine) {
+        liveCaptions.engine = 'browser';
+      }
+      if (typeof interimText === 'string') {
+        liveCaptions.interimText = interimText.replace(/\s+/g, ' ').trim().slice(0, 260);
+      }
+      if (typeof finalText === 'string' && finalText.trim()) {
+        appendCaptionFinalText(finalText);
+      }
+      broadcastLiveCaptions();
+      res.json({ ok: true, captions: serializeLiveCaptions() });
+      return;
+    }
+    res.status(400).json({ error: 'Invalid caption action' });
   });
 
   app.post('/api/live/viewer-mute', requireAuth, (req: AuthedRequest, res) => {
@@ -5702,6 +6036,7 @@ async function startServer() {
         annotations: liveAnnotations,
         annotationRevision: liveAnnotationRev,
         activePoll: serializeLivePoll(liveActivePoll, user.id),
+        captions: serializeLiveCaptions(),
       });
       return;
     }
@@ -5728,6 +6063,7 @@ async function startServer() {
         annotations: [],
         annotationRevision: liveAnnotationRev,
         activePoll: serializeLivePoll(liveActivePoll, user.id),
+        captions: serializeLiveCaptions(),
         viewerMuted: liveMuteAllViewers || liveMutedUserIds.has(user.id),
         viewerStageAllowed: false,
       });
@@ -5768,6 +6104,7 @@ async function startServer() {
       annotations: liveAnnotations,
       annotationRevision: liveAnnotationRev,
       activePoll: serializeLivePoll(liveActivePoll, user.id),
+      captions: serializeLiveCaptions(),
       viewerMuted: liveMuteAllViewers || liveMutedUserIds.has(user.id),
       viewerStageAllowed: liveBroadcast.active && isViewerStageAllowed(user.id),
     });
@@ -5812,7 +6149,8 @@ async function startServer() {
         viewerCount: 0,
         annotations: [],
         annotationRevision: liveAnnotationRev,
-        activePoll: serializeLivePoll(liveActivePoll, 'guest'),
+        activePoll: serializeLivePoll(liveActivePoll, isGuest ? peerId : 'guest'),
+        captions: serializeLiveCaptions(),
       });
       return;
     }
@@ -5853,7 +6191,8 @@ async function startServer() {
       viewerCount: roster.count,
       annotations: liveAnnotations,
       annotationRevision: liveAnnotationRev,
-      activePoll: serializeLivePoll(liveActivePoll, 'guest'),
+      activePoll: serializeLivePoll(liveActivePoll, isGuest ? peerId : 'guest'),
+      captions: serializeLiveCaptions(),
     });
   });
 
@@ -7074,6 +7413,20 @@ async function startServer() {
       });
     }
 
+    if (liveActivePoll) {
+      sendWsJson(ws, {
+        type: 'poll-state',
+        activePoll: serializeLivePoll(liveActivePoll, client.userId),
+      });
+    }
+
+    if (liveCaptions.active || liveCaptions.entries.length > 0) {
+      sendWsJson(ws, {
+        type: 'caption-state',
+        captions: serializeLiveCaptions(),
+      });
+    }
+
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;
       try {
@@ -7208,7 +7561,7 @@ async function startServer() {
         const frameB64 = typeof msg.frameB64 === 'string' ? msg.frameB64 : '';
         const frameMime = msg.frameMime === 'image/webp' || msg.frameMime === 'image/png' ? msg.frameMime : 'image/jpeg';
         const audioPcmB64 = typeof msg.audioPcmB64 === 'string' ? msg.audioPcmB64 : '';
-        if (frameB64 && frameB64.length <= 400_000 && b64Regex.test(frameB64)) {
+        if (frameB64 && frameB64.length <= 750_000 && b64Regex.test(frameB64)) {
           liveUniversalRelay.frameSeq += 1;
           liveUniversalRelay.frameB64 = frameB64;
           liveUniversalRelay.frameMime = frameMime;
@@ -7247,6 +7600,84 @@ async function startServer() {
           },
           { avOnly: true }
         );
+        return;
+      }
+
+      if (msg.type === 'caption-control' && client.isHost) {
+        const nextLang = msg.language ? normalizeCaptionLang(msg.language) : liveCaptions.language;
+        if (msg.clear) {
+          liveCaptions.interimText = '';
+          liveCaptions.entries = [];
+          liveCaptions.lastFinalAt = 0;
+        }
+        if (msg.active === false) {
+          stopLiveCaptionSession(!msg.clear);
+          return;
+        }
+        if (msg.active === true) {
+          if (!liveBroadcast.active) return;
+          liveCaptions.active = true;
+          liveCaptions.sessionId = liveBroadcast.sessionId;
+          liveCaptions.language = nextLang;
+          if (msg.mode === 'browser') {
+            closeLiveCaptionAiSession();
+            liveCaptions.engine = 'browser';
+            broadcastLiveCaptions();
+          } else {
+            broadcastLiveCaptions();
+            void ensureLiveCaptionSession(nextLang);
+          }
+        } else if (msg.clear) {
+          broadcastLiveCaptions();
+        }
+        return;
+      }
+
+      if (msg.type === 'caption-audio' && client.isHost) {
+        if (!liveBroadcast.active || !liveCaptions.active) return;
+        const sid = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        if (!sid || sid !== liveBroadcast.sessionId) return;
+        if (liveCaptions.engine === 'browser') return;
+        const audioPcmB64 = typeof msg.audioPcmB64 === 'string' ? msg.audioPcmB64 : '';
+        if (!audioPcmB64 || audioPcmB64.length > 160_000 || !/^[A-Za-z0-9+/=]+$/.test(audioPcmB64)) {
+          return;
+        }
+        if (msg.language) {
+          const reqLang = normalizeCaptionLang(msg.language);
+          if (reqLang !== liveCaptions.language) {
+            liveCaptions.language = reqLang;
+            closeLiveCaptionAiSession();
+          }
+        }
+        if (liveCaptions.session) {
+          liveCaptions.session.sendAudio(audioPcmB64);
+        } else if (!liveCaptions.sessionPromise) {
+          void ensureLiveCaptionSession(liveCaptions.language).then((handle) => {
+            if (handle && liveCaptions.active && liveBroadcast.sessionId === sid) {
+              handle.sendAudio(audioPcmB64);
+            }
+          });
+        }
+        return;
+      }
+
+      if (msg.type === 'caption-push' && client.isHost) {
+        if (!liveBroadcast.active) return;
+        const sid = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        if (!sid || sid !== liveBroadcast.sessionId) return;
+        liveCaptions.active = true;
+        liveCaptions.sessionId = sid;
+        if (msg.language) {
+          liveCaptions.language = normalizeCaptionLang(msg.language);
+        }
+        if (!liveCaptions.engine) liveCaptions.engine = 'browser';
+        if (typeof msg.interimText === 'string') {
+          liveCaptions.interimText = msg.interimText.replace(/\s+/g, ' ').trim().slice(0, 260);
+        }
+        if (typeof msg.finalText === 'string' && msg.finalText.trim()) {
+          appendCaptionFinalText(msg.finalText);
+        }
+        broadcastLiveCaptions();
       }
     });
 
@@ -7369,6 +7800,11 @@ self.addEventListener('activate', (event) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
+      if (getServerFirebaseConfigOverride()) {
+        const html = injectFirebaseRuntimeOverride(fs.readFileSync(indexHtmlPath, 'utf-8'));
+        res.type('text/html').send(html);
+        return;
+      }
       res.sendFile(indexHtmlPath);
     });
   } else {
@@ -7434,7 +7870,7 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
       try {
         const htmlPath = path.resolve(process.cwd(), 'index.html');
         const template = fs.readFileSync(htmlPath, 'utf-8');
-        const html = await vite.transformIndexHtml(req.originalUrl, template);
+        const html = injectFirebaseRuntimeOverride(await vite.transformIndexHtml(req.originalUrl, template));
         res
           .status(200)
           .set({

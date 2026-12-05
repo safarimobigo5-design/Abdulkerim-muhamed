@@ -33,6 +33,7 @@ export function LoginPage() {
   const [linkRetryable, setLinkRetryable] = useState(false);
   const [linkRetryNonce, setLinkRetryNonce] = useState(0);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [suggestedRoles, setSuggestedRoles] = useState<Role[]>([]);
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [demoAccounts, setDemoAccounts] = useState<Partial<Record<Role, { email: string; full_name: string }>>>({});
@@ -89,6 +90,7 @@ export function LoginPage() {
 
   useEffect(() => {
     setLoginError(null);
+    setUnauthorizedDomain(null);
     setSuggestedRoles([]);
   }, [role]);
 
@@ -221,7 +223,15 @@ export function LoginPage() {
     } else if (code.includes('Invalid email or password')) {
       friendly = t('invalidCredentialsHint');
     } else if (code.includes('auth/unauthorized-domain')) {
-      friendly = t('googleDomainError');
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      setUnauthorizedDomain(host || null);
+      if (isAdminOrOwnerRole(activeRole) && !email.trim()) {
+        setEmail(EXCLUSIVE_ADMIN_EMAIL);
+      }
+      window.setTimeout(() => {
+        (document.getElementById('login-password-input') as HTMLInputElement | null)?.focus();
+      }, 60);
+      friendly = t('googleDomainError', { domain: host || 'this domain' });
     } else if (code.includes('auth/popup-blocked')) {
       friendly = t('googlePopupBlocked');
     } else if (code === 'REDIRECTING_GOOGLE' || code.includes('popup-closed-by-user')) {
@@ -235,6 +245,7 @@ export function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoginError(null);
+    setUnauthorizedDomain(null);
     setSuggestedRoles([]);
     setBusy(true);
     try {
@@ -282,6 +293,7 @@ export function LoginPage() {
 
   async function handleGoogleSignIn() {
     setLoginError(null);
+    setUnauthorizedDomain(null);
     setSuggestedRoles([]);
     setBusy(true);
     try {
@@ -417,6 +429,23 @@ export function LoginPage() {
                   <AlertCircle className="mt-0.5 size-4 shrink-0" />
                   <span>{loginError}</span>
                 </div>
+                {unauthorizedDomain && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <code className="rounded bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                      {unauthorizedDomain}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(unauthorizedDomain).catch(() => {});
+                        toast.success(t('domainCopied', { domain: unauthorizedDomain }));
+                      }}
+                      className="rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                    >
+                      {t('copyDomainBtn')}
+                    </button>
+                  </div>
+                )}
                 {suggestedRoles.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {suggestedRoles.map((sr) => (
@@ -463,6 +492,7 @@ export function LoginPage() {
                     <Field label={t('password')}>
                       <div className="relative">
                         <Input
+                          id="login-password-input"
                           type={showPassword ? 'text' : 'password'}
                           required
                           autoComplete="current-password"

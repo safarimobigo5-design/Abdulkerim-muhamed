@@ -1,8 +1,13 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Modality, Type, type LiveServerMessage } from '@google/genai';
 import type { AiCheckResult, CaseNote, CasePriority, StudentCase } from '../src/shared/types.ts';
 
+export function hasGeminiApiKey(): boolean {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+}
+
 function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     const err = new Error('GEMINI_API_KEY is not configured');
     (err as Error & { code?: string }).code = 'AI_CREDITS';
@@ -16,6 +21,115 @@ function getAiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+let cachedLiveAiKey = '';
+let cachedLiveAiClient: GoogleGenAI | null = null;
+
+function getLiveAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    const err = new Error('GEMINI_API_KEY is not configured');
+    (err as Error & { code?: string }).code = 'AI_CREDITS';
+    throw err;
+  }
+  if (!cachedLiveAiClient || cachedLiveAiKey !== apiKey) {
+    cachedLiveAiKey = apiKey;
+    cachedLiveAiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedLiveAiClient;
+}
+
+export interface LiveTranscriptionHandle {
+  sendAudio: (audioPcmB64: string) => void;
+  close: () => void;
+}
+
+export async function startLiveTranscriptionSession(opts: {
+  languageCode?: string;
+  onInterim: (text: string) => void;
+  onFinal: (text: string) => void;
+  onError: (err: Error & { code?: string }) => void;
+  onClose?: () => void;
+}): Promise<LiveTranscriptionHandle> {
+  const liveAi = getLiveAiClient();
+  const cleanLang = (opts.languageCode ?? '').trim();
+  const languageCodes = cleanLang && cleanLang !== 'auto' ? [cleanLang] : [];
+  let closed = false;
+
+  const session = await liveAi.live.connect({
+    model: 'gemini-3.5-transcribe-live',
+    config: {
+      responseModalities: [Modality.TEXT],
+      inputAudioTranscription: {
+        languageCodes,
+      },
+    },
+    callbacks: {
+      onmessage: (message: LiveServerMessage) => {
+        if (closed) return;
+        const interim = message.serverContent?.interimInputTranscription?.text;
+        if (typeof interim === 'string' && interim.length > 0) {
+          opts.onInterim(interim);
+        }
+        const finalText = message.serverContent?.inputTranscription?.text;
+        if (typeof finalText === 'string' && finalText.length > 0) {
+          opts.onFinal(finalText);
+        }
+      },
+      onerror: (ev: ErrorEvent) => {
+        if (closed) return;
+        const rawMsg = ev.message || 'Live transcription connection error';
+        const err = new Error(rawMsg) as Error & { code?: string };
+        if (/403|PERMISSION_DENIED|API_KEY|AI_CREDITS/i.test(rawMsg)) {
+          err.code = 'AI_CREDITS';
+        } else if (/429|RESOURCE_EXHAUSTED/i.test(rawMsg)) {
+          err.code = 'AI_BUSY';
+        } else {
+          err.code = 'CAPTION_FAILED';
+        }
+        opts.onError(err);
+      },
+      onclose: () => {
+        if (closed) return;
+        closed = true;
+        opts.onClose?.();
+      },
+    },
+  });
+
+  return {
+    sendAudio(audioPcmB64: string) {
+      if (closed || !audioPcmB64) return;
+      try {
+        session.sendRealtimeInput({
+          audio: {
+            data: audioPcmB64,
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+      } catch {
+        // ignore transient send after close
+      }
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      try {
+        session.close();
+      } catch {
+        // ignore
+      }
+    },
+  };
 }
 
 function mapAiError(error: unknown): never {
@@ -32,6 +146,7 @@ function mapAiError(error: unknown): never {
   }
   throw new Error(msg || 'AI request failed');
 }
+
 
 export async function analyzeStudentNotes(input: string, lang: 'am' | 'en'): Promise<AiCheckResult> {
   const ai = getAiClient();

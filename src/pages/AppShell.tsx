@@ -15,6 +15,7 @@ import {
   Headphones,
   HeartHandshake,
   HelpCircle,
+  KeyRound,
   LayoutDashboard,
   Library,
   ListChecks,
@@ -279,6 +280,18 @@ function ShellInner({ role }: { role: Role }) {
           <PWAInstallButton tone="dark" compact />
           <LanguageSwitch tone="dark" />
         </div>
+        <Link
+          to={
+            data.user?.email
+              ? `/reset-password?email=${encodeURIComponent(data.user.email)}`
+              : '/reset-password'
+          }
+          onClick={() => setDrawerOpen(false)}
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent"
+        >
+          <KeyRound className="size-4" />
+          {t('newPassword')}
+        </Link>
         <button
           type="button"
           onClick={handleSignOut}
