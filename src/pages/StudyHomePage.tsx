@@ -11,6 +11,7 @@ import {
   Target,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { SafinatAiAssistant } from '../components/SafinatAiAssistant.tsx';
 import { Button, Card, EmptyState, Modal, PageHeader, StatCard, StatusTag } from '../components/ui.tsx';
 import { SAFINAT_CHAPTERS } from '../data/safinatChapters.ts';
 import type { QuizQuestion } from '../data/safinatQuestions.ts';
@@ -257,6 +258,12 @@ export function StudyHomePage() {
             </Link>
           );
         })}
+      </section>
+
+      <section>
+        <SafinatAiAssistant
+          onSelectChapter={(chId) => navigate(`/app/${role}/study/library?chapter=${chId}`)}
+        />
       </section>
 
       <Modal

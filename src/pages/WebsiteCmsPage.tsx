@@ -389,7 +389,7 @@ export function WebsiteCmsPage() {
 
   const liveEmbedSnippet = `<iframe
   src="${origin}/embed/live"
-  title="Alfewz Live Broadcast"
+  title="Al-Falah Live Broadcast"
   style="width:100%;min-height:540px;border:0;border-radius:16px;"
   allow="camera; microphone; autoplay; fullscreen; picture-in-picture"
   allowfullscreen
@@ -397,13 +397,13 @@ export function WebsiteCmsPage() {
 
   const registerEmbedSnippet = `<iframe
   src="${origin}/embed/register"
-  title="Alfewz Student Registration"
+  title="Al-Falah Student Registration"
   style="width:100%;min-height:680px;border:0;border-radius:16px;"
 ></iframe>`;
 
   const feedEmbedSnippet = `<iframe
   src="${origin}/embed/feed"
-  title="Alfewz Blog, Photos & Comments"
+  title="Al-Falah Blog, Photos & Comments"
   style="width:100%;min-height:920px;border:0;border-radius:16px;"
 ></iframe>`;
 

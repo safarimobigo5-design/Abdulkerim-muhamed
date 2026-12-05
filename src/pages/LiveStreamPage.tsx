@@ -33,7 +33,6 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useParams } from 'react-router-dom';
-import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import {
   LivePenCanvas,
   drawStrokesOnCanvas,
@@ -41,6 +40,7 @@ import {
 } from '../components/LivePenCanvas.tsx';
 import { Button, Card, Field, Input, Modal, PageHeader } from '../components/ui.tsx';
 import { apiFetch, getStoredToken, useAppData, useToast } from '../lib/api.tsx';
+import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
 import { useE2ee } from '../lib/e2eeContext.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { notifyHostBroadcastState, useHostBroadcastEchoGuard } from '../lib/liveHostGuard.ts';
@@ -168,8 +168,8 @@ function getRelayMimeCandidates(
 }
 
 const OFFLINE_STREAM: LiveStreamConfig = {
-  title_en: 'Alfewz Direct Live Broadcast',
-  title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል',
+  title_en: 'Al-Falah Direct Live Broadcast',
+  title_am: 'የአል-ፈላህ ቀጥታ ስርጭት ክፍል',
   url: '',
   embed_url: '',
   is_live: false,
@@ -5019,10 +5019,10 @@ export function LiveStreamPage() {
             {broadcastMode === 'audio' && (
               <div className="bg-hero flex h-full w-full flex-col items-center justify-center px-6 text-center text-primary-foreground">
                 <img
-                  src={logoImg}
+                  src={CENTER_LOGO_URL}
                   alt={t('appName')}
                   referrerPolicy="no-referrer"
-                  className="mb-4 size-20 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+                  className="mb-4 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
                 />
                 <span className="inline-flex items-center gap-2 rounded-lg bg-rose-600/95 px-3 py-1 text-xs font-bold text-white">
                   <Mic className="size-3.5 animate-pulse" />
@@ -5106,10 +5106,10 @@ export function LiveStreamPage() {
         ) : !isLive ? (
           <div className="flex flex-col items-center justify-center bg-muted/30 px-6 py-16 text-center">
             <img
-              src={logoImg}
+              src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="mb-5 size-20 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-soft ring-1 ring-border"
+              className="mb-5 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-soft ring-1 ring-border"
             />
             <h3 className="font-display text-2xl font-semibold text-foreground">
               {t('streamOfflineAdminOnly')}
@@ -5163,10 +5163,10 @@ export function LiveStreamPage() {
                 (!remoteStream && !relayUrl && universalActive && (hostMode === 'audio' || !universalFrameUrl))) && (
                 <div className="bg-hero pointer-events-none absolute inset-x-0 top-0 bottom-12 flex flex-col items-center justify-center px-6 text-center text-primary-foreground">
                   <img
-                    src={logoImg}
+                    src={CENTER_LOGO_URL}
                     alt={t('appName')}
                     referrerPolicy="no-referrer"
-                    className="mb-4 size-20 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+                    className="mb-4 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
                   />
                   <span className="inline-flex items-center gap-2 rounded-lg bg-emerald-600/95 px-3 py-1 text-xs font-bold text-white">
                     <Volume2 className="size-3.5 animate-pulse" />
@@ -5281,10 +5281,10 @@ export function LiveStreamPage() {
         ) : (
           <div className="bg-hero relative flex flex-col items-center justify-center px-6 py-16 text-center text-primary-foreground">
             <img
-              src={logoImg}
+              src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="mb-5 size-20 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+              className="mb-5 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
             />
             <span className="inline-flex items-center gap-2 rounded-lg bg-rose-600/95 px-3 py-1 text-xs font-bold tracking-wider text-white">
               <Radio className="size-3.5 animate-pulse" />

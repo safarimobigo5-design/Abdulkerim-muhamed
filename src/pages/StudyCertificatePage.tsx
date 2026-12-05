@@ -103,7 +103,7 @@ export function StudyCertificatePage() {
           </div>
           <div>
             <p className="font-semibold text-foreground">Ustaz Ahmed Umer</p>
-            <p className="mt-0.5">Alfewz Quran Center</p>
+            <p className="mt-0.5">Al-Falah Quran Center</p>
           </div>
         </div>
       </section>

@@ -35,10 +35,10 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
-import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { E2eeVaultModal } from '../components/E2eeVaultModal.tsx';
 import { PWAInstallButton } from '../components/PWAControls.tsx';
 import { LanguageSwitch, ROLE_ICONS, cn } from '../components/ui.tsx';
+import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
 import {
   AppDataProvider,
   apiFetch,
@@ -228,10 +228,10 @@ function ShellInner({ role }: { role: Role }) {
     <div className="flex h-full flex-col gap-6 bg-sidebar bg-pattern p-4 text-sidebar-foreground">
       <div className="flex items-center gap-3 px-1 pt-1">
         <img
-          src={logoImg}
+          src={CENTER_LOGO_URL}
           alt={t('appName')}
           referrerPolicy="no-referrer"
-          className="size-11 shrink-0 rounded-xl bg-[#FDFBF6] p-0.5 object-cover shadow-soft ring-1 ring-white/20"
+          className="h-11 w-14 shrink-0 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-white/20"
         />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 font-display text-base font-semibold leading-tight truncate">

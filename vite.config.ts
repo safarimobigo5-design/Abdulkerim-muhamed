@@ -16,8 +16,8 @@ export default defineConfig(() => {
         includeAssets: [],
         manifest: {
           id: '/',
-          name: 'Alfewz Academy — አል-ፈውዝ አካዳሚ',
-          short_name: 'Alfewz',
+          name: 'Al-Falah Center — አል-ፈላህ ማዕከል',
+          short_name: 'Al-Falah',
           description:
             'Bilingual Amharic-English academy and live learning portal with end-to-end encrypted communication.',
           theme_color: '#1b3a34',

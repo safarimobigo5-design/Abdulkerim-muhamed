@@ -25,6 +25,7 @@ import { MyExamsPage } from './pages/MyExamsPage.tsx';
 import { NotificationsPage } from './pages/NotificationsPage.tsx';
 import { PayrollPage } from './pages/PayrollPage.tsx';
 import { PublicLiveWatchPage } from './pages/PublicLiveWatchPage.tsx';
+import { PublicSafinatPage } from './pages/PublicSafinatPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.tsx';
 import { SetupPage } from './pages/SetupPage.tsx';
@@ -66,6 +67,7 @@ export default function App() {
               <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/live" element={<PublicLiveWatchPage />} />
+            <Route path="/kitab" element={<PublicSafinatPage />} />
             <Route path="/embed/live" element={<EmbedLivePage />} />
             <Route path="/embed/register" element={<EmbedRegisterPage />} />
             <Route path="/embed/feed" element={<EmbedFeedPage />} />

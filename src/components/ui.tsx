@@ -40,6 +40,11 @@ export function LanguageSwitch({
   tone?: 'light' | 'dark';
 }) {
   const { lang, setLang } = useI18n();
+  const options: Array<{ code: 'am' | 'en' | 'ar'; label: string }> = [
+    { code: 'am', label: 'አማርኛ' },
+    { code: 'en', label: 'English' },
+    { code: 'ar', label: 'العربية' },
+  ];
   return (
     <div
       role="group"
@@ -50,21 +55,21 @@ export function LanguageSwitch({
         className
       )}
     >
-      {(['am', 'en'] as const).map((code) => (
+      {options.map(({ code, label }) => (
         <button
           key={code}
           type="button"
           onClick={() => setLang(code)}
           aria-pressed={lang === code}
           className={cn(
-            'whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'whitespace-nowrap shrink-0 rounded-md px-2.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             lang === code &&
               (tone === 'dark'
                 ? 'bg-sidebar-primary text-sidebar-primary-foreground'
                 : 'bg-primary text-primary-foreground')
           )}
         >
-          {code === 'am' ? 'አማርኛ' : 'English'}
+          {label}
         </button>
       ))}
     </div>

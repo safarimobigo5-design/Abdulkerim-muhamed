@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { Button, Field, Input, LanguageSwitch, ROLE_ICONS, Select } from '../components/ui.tsx';
 import { ApiError, apiFetch, getClientLocalClock, setStoredToken, useToast } from '../lib/api.tsx';
+import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
 import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
+import { usePageSeo } from '../lib/seo.ts';
 import { EXCLUSIVE_ADMIN_EMAIL, ROLES, isAdminOrOwnerRole, isValidRole } from '../shared/roles.ts';
 import type { PublicUser, Role, StudentMeetingAssignment } from '../shared/types.ts';
 
@@ -15,6 +16,11 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { t, roleLabel } = useI18n();
+  usePageSeo({
+    title: `${isValidRole(role) ? roleLabel(role) : t('navPortalSignIn')} | ${t('appName')}`,
+    description: t('loginSub'),
+    robots: 'noindex, nofollow',
+  });
   const toast = useToast();
   const {
     firebaseUser,
@@ -310,17 +316,17 @@ export function LoginPage() {
     <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
       <aside className="bg-hero relative hidden flex-col justify-between p-10 text-primary-foreground lg:flex">
         <Link to="/" className="inline-flex items-center gap-2 text-sm opacity-85 hover:opacity-100">
-          <ArrowLeft className="size-4" />
+          <ArrowLeft className="size-4 rtl:rotate-180" />
           {t('choosePortal')}
         </Link>
 
         <div>
           <div className="flex items-center gap-3">
             <img
-              src={logoImg}
+              src={CENTER_LOGO_URL}
               alt={t('appName')}
               referrerPolicy="no-referrer"
-              className="size-16 rounded-2xl bg-[#FDFBF6] p-0.5 object-cover shadow-lift ring-1 ring-white/25"
+              className="h-16 w-22 rounded-2xl bg-white p-1 object-cover shadow-lift ring-1 ring-white/25"
             />
             <span className="flex size-12 items-center justify-center rounded-xl bg-gold-gradient text-gold-foreground shadow-lift">
               <Icon className="size-6" />
@@ -343,7 +349,7 @@ export function LoginPage() {
             to="/"
             className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground lg:invisible"
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="size-4 rtl:rotate-180" />
             {t('choosePortal')}
           </Link>
           <LanguageSwitch />
@@ -354,10 +360,10 @@ export function LoginPage() {
             <div className="mb-6">
               <div className="mb-3 flex items-center gap-2.5 lg:hidden">
                 <img
-                  src={logoImg}
+                  src={CENTER_LOGO_URL}
                   alt={t('appName')}
                   referrerPolicy="no-referrer"
-                  className="size-11 rounded-xl bg-[#FDFBF6] p-0.5 object-cover shadow-soft ring-1 ring-border"
+                  className="h-11 w-14 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-border"
                 />
                 <span className="flex size-10 items-center justify-center rounded-xl bg-secondary text-primary">
                   <Icon className="size-5" />
@@ -499,13 +505,13 @@ export function LoginPage() {
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="pr-10"
+                          className="pe-10"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((v) => !v)}
                           aria-label="Toggle password visibility"
-                          className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                          className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
                         >
                           {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                         </button>

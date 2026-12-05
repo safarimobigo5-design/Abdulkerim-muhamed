@@ -30,7 +30,7 @@ export function PublicRegistrationLookup({
   initialCode?: string;
   initialPhone?: string;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [refCode, setRefCode] = useState(initialCode);
   const [phone, setPhone] = useState(initialPhone);
   const [busy, setBusy] = useState(false);
@@ -41,7 +41,13 @@ export function PublicRegistrationLookup({
   async function runLookup(codeVal: string, phoneVal: string) {
     setErrorMsg('');
     if (codeVal.trim().length < 3 || phoneVal.replace(/\D+/g, '').length < 6) {
-      setErrorMsg('Please enter your registration code and phone number.');
+      setErrorMsg(
+        lang === 'am'
+          ? 'እባክዎ የምዝገባ ኮድዎን እና ስልክ ቁጥርዎን ያስገቡ።'
+          : lang === 'ar'
+          ? 'يرجى إدخال رمز التسجيل ورقم الهاتف.'
+          : 'Please enter your registration code and phone number.'
+      );
       return;
     }
     setBusy(true);

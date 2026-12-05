@@ -8,9 +8,11 @@ import {
   HelpCircle,
   Pause,
   Play,
+  Sparkles,
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
-import { Button, Card, PageHeader, cn } from '../components/ui.tsx';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { SafinatAiAssistant } from '../components/SafinatAiAssistant.tsx';
+import { Button, Card, Modal, PageHeader, cn } from '../components/ui.tsx';
 import { SAFINAT_AUDIO_PARTS, SAFINAT_FULL_AUDIO } from '../data/safinatAudio.ts';
 import { SAFINAT_CHAPTERS } from '../data/safinatChapters.ts';
 import { useI18n } from '../lib/i18n.tsx';
@@ -20,11 +22,17 @@ import type { Role } from '../shared/types.ts';
 
 export function StudyLibraryPage() {
   const { role } = useParams<{ role: Role }>();
+  const [searchParams] = useSearchParams();
   const { t, lang } = useI18n();
   const { study, toggleRead, resolveSection } = useStudy();
   const { track, playing, currentTime, duration, playTrack } = useStudyAudio();
 
-  const [activeChapterId, setActiveChapterId] = useState(SAFINAT_CHAPTERS[0].id);
+  const paramChapter = searchParams.get('chapter');
+  const [activeChapterId, setActiveChapterId] = useState(
+    SAFINAT_CHAPTERS.find((c) => c.id === paramChapter)?.id ?? SAFINAT_CHAPTERS[0].id
+  );
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiSeed, setAiSeed] = useState('');
 
   const chapter = SAFINAT_CHAPTERS.find((c) => c.id === activeChapterId) ?? SAFINAT_CHAPTERS[0];
   const readSet = new Set(study?.progress.read ?? []);
@@ -50,6 +58,10 @@ export function StudyLibraryPage() {
                 {t('chapterQuiz')}
               </Button>
             </Link>
+            <Button variant="outline" onClick={() => setAiOpen(true)}>
+              <Sparkles className="size-4 text-primary" />
+              {t('aiHelperOpenFloating')}
+            </Button>
           </div>
         }
       />
@@ -166,18 +178,35 @@ export function StudyLibraryPage() {
                     · {sec.reviewStatus === 'approved' ? t('reviewApproved') : t('reviewPending')}
                   </span>
                 </div>
-                <Button
-                  size="sm"
-                  variant={isRead ? 'secondary' : 'outline'}
-                  onClick={() => toggleRead(sec.id, chapter.id)}
-                >
-                  {isRead ? (
-                    <CheckCircle2 className="size-4 text-success" />
-                  ) : (
-                    <Circle className="size-4" />
-                  )}
-                  {isRead ? t('markedRead') : t('markAsRead')}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setAiSeed(
+                        lang === 'am'
+                          ? `ስለ "${chapter.title}" (${sec.title}) በግልጽ አብራራልኝ፦ ${sec.arabic.slice(0, 120)}`
+                          : `Explain "${sec.title}" (${chapter.title}): ${sec.arabic.slice(0, 120)}`
+                      );
+                      setAiOpen(true);
+                    }}
+                  >
+                    <Sparkles className="size-3.5 text-primary" />
+                    {t('askAiAboutSection')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={isRead ? 'secondary' : 'outline'}
+                    onClick={() => toggleRead(sec.id, chapter.id)}
+                  >
+                    {isRead ? (
+                      <CheckCircle2 className="size-4 text-success" />
+                    ) : (
+                      <Circle className="size-4" />
+                    )}
+                    {isRead ? t('markedRead') : t('markAsRead')}
+                  </Button>
+                </div>
               </div>
 
               <div className="rounded-xl bg-muted/45 p-4">
@@ -215,6 +244,23 @@ export function StudyLibraryPage() {
           );
         })}
       </div>
+
+      <Modal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        title={t('aiHelperTitle')}
+        maxWidth="max-w-2xl"
+      >
+        <SafinatAiAssistant
+          activeChapterId={chapter.id}
+          initialPrompt={aiSeed}
+          compact
+          onSelectChapter={(chId) => {
+            setActiveChapterId(chId);
+            setAiOpen(false);
+          }}
+        />
+      </Modal>
     </div>
   );
 }

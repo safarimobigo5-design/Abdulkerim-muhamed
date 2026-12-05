@@ -125,7 +125,7 @@ function createSeedState(): DatabaseState {
       id: 'u-admin',
       email: EXCLUSIVE_ADMIN_EMAIL,
       password: 'Demo1234!',
-      full_name: 'Alfewz Admin',
+      full_name: 'Al-Falah Admin',
       phone: '+251 911 200 101',
       is_active: true,
       roles: ['owner', 'admin'],
@@ -906,7 +906,7 @@ function createSeedState(): DatabaseState {
   const studyExamSettings: StudyExamSettings = {
     price: 200,
     payment_instructions:
-      'Telebirr: 0911-200-103 (Alfewz Center) / CBE: 1000-4528-91021 — ክፍያ ከፈጸሙ በኋላ የደረሰኝ ቁጥር (Transaction ID) እዚህ ያስገቡ።',
+      'Telebirr: 0971307180 (Al-Falah Center) / CBE: 1000-4528-91021 — ክፍያ ከፈጸሙ በኋላ የደረሰኝ ቁጥር (Transaction ID) እዚህ ያስገቡ።',
     updated_by: 'u-finance',
     updated_at: daysAgo(15),
   };
@@ -1196,8 +1196,8 @@ function createSeedState(): DatabaseState {
     staffAttendance,
     staffMessages,
     liveStream: {
-      title_en: 'Alfewz Direct Live Broadcast',
-      title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል',
+      title_en: 'Al-Falah Direct Live Broadcast',
+      title_am: 'የአል-ፈላህ ቀጥታ ስርጭት ክፍል',
       url: 'https://streamyard.com/6nb4y3w24j',
       embed_url: '',
       is_live: false,
@@ -1208,21 +1208,21 @@ function createSeedState(): DatabaseState {
     e2eeBackups: {},
     studentLoginLinks: [],
     centerProfile: {
-      name_en: 'Alfewz Academy',
-      name_am: 'አል-ፈውዝ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል',
-      tagline_en: 'Structured Quran Memorization, Tajwid & Classical Sciences',
-      tagline_am: 'ስርዓት ያለው የቁርዓን ሂፍዝ፣ ተጅዊድ እና የኪታብ ትምህርት',
+      name_en: 'Al-Falah Center',
+      name_am: 'አል-ፈላህ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል',
+      tagline_en: 'Center for Quran & Islamic Knowledge',
+      tagline_am: 'የቁርዓን እና የኢስላማዊ እውቀት ማዕከል',
       about_en:
-        'Alfewz Academy serves dedicated learners across Ethiopia and the diaspora with daily live Ustaz instruction, structured Tajwid & Fiqh cohorts, weekly supervisor follow-up, and direct platform study tools.',
+        'Al-Falah Center serves dedicated learners across Ethiopia and the diaspora with daily live Ustaz instruction, structured Tajwid & Fiqh cohorts, weekly supervisor follow-up, and direct platform study tools.',
       about_am:
-        'አል-ፈውዝ ማዕከል በኢትዮጵያና በውጭ አገር ለሚገኙ ተማሪዎች በቀጥታ የኡስታዝ ክትትል፣ በተደራጀ የተጅዊድ እና የፊቅህ ስርዓተ-ትምህርት እንዲሁም በሳምንታዊ የተቆጣጣሪ ድጋፍ ጥራት ያለው የዲን ትምህርት ይሰጣል።',
-      phone: '+251 911 200 101',
-      email: 'info@alfewzacademy.et',
+        'አል-ፈላህ ማዕከል በኢትዮጵያና በውጭ አገር ለሚገኙ ተማሪዎች በቀጥታ የኡስታዝ ክትትል፣ በተደራጀ የተጅዊድ እና የፊቅህ ስርዓተ-ትምህርት እንዲሁም በሳምንታዊ የተቆጣጣሪ ድጋፍ ጥራት ያለው የዲን ትምህርት ይሰጣል።',
+      phone: '0971307180',
+      email: 'abuanes0935@gmail.com',
       address_en: 'Addis Ababa, Ethiopia · Online Worldwide',
       address_am: 'አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ',
-      website_url: '',
+      website_url: 'https://t.me/alfelahacadamy',
       portal_base_url: '',
-      telegram_url: 'https://t.me/alfewzacademy',
+      telegram_url: 'https://t.me/alfelahacadamy',
       youtube_url: '',
       updated_at: daysAgo(0),
     },
@@ -1237,9 +1237,9 @@ function createSeedState(): DatabaseState {
         excerpt_am:
           'ቀጣይነት ከአንድ ቀን ረዥም ንባብ ይበልጣል። የጠዋት እና የማታ ክፍለ-ጊዜያችን ከኡስታዝ እና ከተቆጣጣሪ ድጋፍ ጋር እንዴት እንደሚሰራ ይመልከቱ።',
         body_en:
-          'Learning Makharij and Sifat accurately requires immediate oral feedback from a qualified teacher. At Alfewz Academy, every approved student receives a dedicated time window matched to their schedule.\n\nEach session focuses on concise revision of yesterday’s portion, targeted correction on the new lesson, and clear homework logged by your supervisor so parents and adult learners never lose momentum.',
+          'Learning Makharij and Sifat accurately requires immediate oral feedback from a qualified teacher. At Al-Falah Center, every approved student receives a dedicated time window matched to their schedule.\n\nEach session focuses on concise revision of yesterday’s portion, targeted correction on the new lesson, and clear homework logged by your supervisor so parents and adult learners never lose momentum.',
         body_am:
-          'መኻሪጅ እና ሲፋትን በትክክል ለመማር ብቁ ከሆነ ኡስታዝ ቀጥተኛ እርማት ማግኘት ወሳኝ ነው። በአል-ፈውዝ ማዕከል እያንዳንዱ የጸደቀ ተማሪ ከሚመቸው ሰዓት ጋር የተገናኘ የኡስታዝ ክፍለ ጊዜ ይመደብለታል።\n\nበእያንዳንዱ ክፍለ ጊዜ የትላንቱን ክለሳ፣ የአዲሱን ትምህርት ትክክለኛ ንባብ እና የነገውን የቤት ስራ በተደራጀ መልኩ ይከታተላሉ።',
+          'መኻሪጅ እና ሲፋትን በትክክል ለመማር ብቁ ከሆነ ኡስታዝ ቀጥተኛ እርማት ማግኘት ወሳኝ ነው። በአል-ፈላህ ማዕከል እያንዳንዱ የጸደቀ ተማሪ ከሚመቸው ሰዓት ጋር የተገናኘ የኡስታዝ ክፍለ ጊዜ ይመደብለታል።\n\nበእያንዳንዱ ክፍለ ጊዜ የትላንቱን ክለሳ፣ የአዲሱን ትምህርት ትክክለኛ ንባብ እና የነገውን የቤት ስራ በተደራጀ መልኩ ይከታተላሉ።',
         category: 'Academics',
         cover_image_url: '',
         preset_image: 'hero_classroom',
@@ -1252,8 +1252,8 @@ function createSeedState(): DatabaseState {
       {
         id: 'blog-2',
         slug: 'direct-live-classes-on-web',
-        title_en: 'Joining Alfewz Live Gatherings Straight From Our Website',
-        title_am: 'የአል-ፈውዝ ቀጥታ ትምህርቶችን ያለምንም ተጨማሪ አፕ ከድረገጻችን በቀጥታ መከታተል',
+        title_en: 'Joining Al-Falah Live Gatherings Straight From Our Website',
+        title_am: 'የአል-ፈላህ ቀጥታ ትምህርቶችን ያለምንም ተጨማሪ አፕ ከድረገጻችን በቀጥታ መከታተል',
         excerpt_en:
           'Students, parents, and community members can now watch weekly Tafsir and Fiqh broadcasts directly in the browser.',
         excerpt_am:
@@ -1311,8 +1311,8 @@ function createSeedState(): DatabaseState {
       {
         id: 'med-2',
         type: 'photo',
-        title_en: 'Alfewz Live Broadcast Desk',
-        title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ስቱዲዮ',
+        title_en: 'Al-Falah Live Broadcast Desk',
+        title_am: 'የአል-ፈላህ ቀጥታ ስርጭት ስቱዲዮ',
         description_en: 'Studio microphone and lectern prepared for daily Quran and Kitab broadcasts.',
         description_am: 'ለዕለታዊ የቁርዓን እና የኪታብ ቀጥታ ስርጭት የተዘጋጀው የስቱዲዮ ጠረጴዛ።',
         url: '',
@@ -1366,7 +1366,7 @@ function createSeedState(): DatabaseState {
         author_role_label: 'Online Student · Diaspora',
         rating: 5,
         message:
-          'አል-ፈውዝ ማዕከል የስራ ሰዓቴን አክብሮ በሚመቸኝ የማታ ሰዓት ከኡስታዛዬ ጋር አገናኝቶኛል። የቀጥታ ስርጭቱም በስልኬ ላይ በግልጽ ይሰራል።',
+          'አል-ፈላህ ማዕከል የስራ ሰዓቴን አክብሮ በሚመቸኝ የማታ ሰዓት ከኡስታዛዬ ጋር አገናኝቶኛል። የቀጥታ ስርጭቱም በስልኬ ላይ በግልጽ ይሰራል።',
         status: 'approved',
         reply_text: 'ባረከላሁ ፊኪ — በትምህርትዎ እንዲሁ በጥንካሬ ይቀጥሉ።',
         created_at: daysAgo(3),
@@ -1407,8 +1407,37 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.studentLoginLinks) db.studentLoginLinks = [];
   if (!db.centerProfile) {
     db.centerProfile = seed.centerProfile;
-  } else if (db.centerProfile.portal_base_url === undefined) {
-    db.centerProfile.portal_base_url = '';
+  } else {
+    if (db.centerProfile.portal_base_url === undefined) {
+      db.centerProfile.portal_base_url = '';
+    }
+    if (!db.centerProfile.phone || db.centerProfile.phone === '+251 911 200 101') {
+      db.centerProfile.phone = '0971307180';
+    }
+    if (!db.centerProfile.email || db.centerProfile.email === 'info@alfewzacademy.et') {
+      db.centerProfile.email = 'abuanes0935@gmail.com';
+    }
+    if (
+      !db.centerProfile.telegram_url ||
+      db.centerProfile.telegram_url === 'https://t.me/alfewzacademy'
+    ) {
+      db.centerProfile.telegram_url = 'https://t.me/alfelahacadamy';
+    }
+    if (!db.centerProfile.website_url) {
+      db.centerProfile.website_url = 'https://t.me/alfelahacadamy';
+    }
+    if (!db.centerProfile.name_en || /alfewz/i.test(db.centerProfile.name_en)) {
+      db.centerProfile.name_en = 'Al-Falah Center';
+    }
+    if (!db.centerProfile.name_am || db.centerProfile.name_am.includes('አል-ፈውዝ')) {
+      db.centerProfile.name_am = 'አል-ፈላህ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል';
+    }
+    if (!db.centerProfile.about_am || db.centerProfile.about_am.includes('አል-ፈውዝ')) {
+      db.centerProfile.about_am = seed.centerProfile.about_am;
+    }
+    if (!db.centerProfile.about_en || /Alfewz/i.test(db.centerProfile.about_en)) {
+      db.centerProfile.about_en = seed.centerProfile.about_en;
+    }
   }
   if (!db.blogPosts) db.blogPosts = seed.blogPosts;
   if (!db.centerMedia) db.centerMedia = seed.centerMedia;
@@ -1416,8 +1445,16 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (db.adminFooterLocked === undefined) db.adminFooterLocked = false;
   if (!db.liveStream) {
     db.liveStream = seed.liveStream;
-  } else if (db.liveStream.embed_url && db.liveStream.embed_url.includes('vdo.ninja')) {
-    db.liveStream.embed_url = '';
+  } else {
+    if (db.liveStream.embed_url && db.liveStream.embed_url.includes('vdo.ninja')) {
+      db.liveStream.embed_url = '';
+    }
+    if (db.liveStream.title_en === 'Alfewz Direct Live Broadcast') {
+      db.liveStream.title_en = 'Al-Falah Direct Live Broadcast';
+    }
+    if (db.liveStream.title_am === 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል') {
+      db.liveStream.title_am = 'የአል-ፈላህ ቀጥታ ስርጭት ክፍል';
+    }
   }
   const existingOwnerAdmin = (db.accounts ?? []).find((a) => isExclusiveAdminEmail(a.email));
   if (!existingOwnerAdmin) {

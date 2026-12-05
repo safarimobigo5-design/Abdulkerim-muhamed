@@ -8,12 +8,14 @@ import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   analyzeStudentNotes,
+  askSafinatAssistant,
   hasGeminiApiKey,
   prioritizeFollowupCases,
   startLiveTranscriptionSession,
   type LiveTranscriptionHandle,
 } from './server/ai.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
+import { SAFINAT_CHAPTERS } from './src/data/safinatChapters.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
 import {
   buildPublicPortalUrl,
@@ -6411,6 +6413,76 @@ async function startServer() {
     res.json(buildPublicSitePayload(db, req));
   });
 
+  app.post('/api/public/safinat-assistant', async (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`ai:${ipKey}`)) {
+      res.status(429).json({
+        error: 'Too many requests. Please wait a minute and try again.',
+        code: 'AI_BUSY',
+      });
+      return;
+    }
+    const { question, chapterId, language, history } = (req.body ?? {}) as {
+      question?: unknown;
+      chapterId?: unknown;
+      language?: unknown;
+      history?: Array<{ role?: unknown; text?: unknown }>;
+    };
+    const cleanQ = typeof question === 'string' ? question.trim() : '';
+    if (!cleanQ) {
+      res.status(400).json({ error: 'Question is required' });
+      return;
+    }
+    const cleanLang =
+      language === 'am' || language === 'en' || language === 'ar' || language === 'auto'
+        ? language
+        : 'auto';
+    const cleanChapter = typeof chapterId === 'string' ? chapterId.trim().slice(0, 60) : undefined;
+    const cleanHistory = Array.isArray(history)
+      ? history
+          .filter(
+            (h) =>
+              h &&
+              (h.role === 'user' || h.role === 'assistant') &&
+              typeof h.text === 'string' &&
+              h.text.trim()
+          )
+          .slice(-6)
+          .map((h) => ({
+            role: h.role as 'user' | 'assistant',
+            text: String(h.text).trim().slice(0, 500),
+          }))
+      : [];
+
+    const db = loadDb();
+    const coursesSummary = (db.courses ?? [])
+      .filter((c) => c.is_active)
+      .slice(0, 10)
+      .map((c) => `${c.title} (${c.level}, ${c.monthly_fee_etb ?? 1500} ETB/month)`)
+      .join('; ');
+    const profile = db.centerProfile;
+    const centerAbout = profile
+      ? `${profile.name_en} (${profile.name_am}) — ${profile.about_en}. Phone: ${profile.phone}, Email: ${profile.email}`
+      : '';
+
+    try {
+      const result = await askSafinatAssistant({
+        question: cleanQ,
+        chapterId: cleanChapter,
+        language: cleanLang,
+        history: cleanHistory,
+        coursesSummary,
+        centerAbout,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      const code = msg === 'AI_CREDITS' ? 'AI_CREDITS' : msg === 'AI_BUSY' ? 'AI_BUSY' : 'AI_ERROR';
+      res.status(status).json({ error: msg, code });
+    }
+  });
+
   app.get('/api/public/blog', (req, res) => {
     const db = loadDb();
     const slug = typeof req.query.slug === 'string' ? req.query.slug.trim() : '';
@@ -7739,6 +7811,151 @@ self.addEventListener('activate', (event) => {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, mode: isProdMode ? 'production' : 'development' });
+  });
+
+  const resolveSeoOrigin = (req: Request): string => {
+    const reqProto = (String(req.headers['x-forwarded-proto'] ?? '').split(',')[0] || req.protocol || 'https').trim();
+    const reqHost = (String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '')).trim();
+    const fallbackOrigin = reqHost ? `${reqProto}://${reqHost}` : '';
+    return (
+      resolvePublicPortalOrigin({
+        envPublicUrl: process.env.APP_URL,
+        currentOrigin: fallbackOrigin,
+      }) || fallbackOrigin
+    );
+  };
+
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveSeoOrigin(req);
+    const lines = [
+      'User-agent: *',
+      'Allow: /',
+      'Allow: /kitab',
+      'Allow: /live',
+      'Disallow: /app/',
+      'Disallow: /api/',
+      '',
+      'User-agent: GPTBot',
+      'Allow: /',
+      '',
+      'User-agent: OAI-SearchBot',
+      'Allow: /',
+      '',
+      'User-agent: Google-Extended',
+      'Allow: /',
+      '',
+      'User-agent: PerplexityBot',
+      'Allow: /',
+      '',
+      'User-agent: ClaudeBot',
+      'Allow: /',
+      '',
+      ...(origin ? [`Sitemap: ${origin}/sitemap.xml`, `# GEO llms.txt: ${origin}/llms.txt`] : []),
+    ];
+    res.type('text/plain; charset=utf-8').send(lines.join('\n'));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveSeoOrigin(req) || 'https://alfewz.academy';
+    const db = loadDb();
+    const lastMod = (db.liveStream?.updated_at || new Date().toISOString()).slice(0, 10);
+    const urls = [
+      { loc: `${origin}/`, priority: '1.0', changefreq: 'daily' },
+      { loc: `${origin}/kitab`, priority: '0.95', changefreq: 'weekly' },
+      ...SAFINAT_CHAPTERS.map((ch) => ({
+        loc: `${origin}/kitab?chapter=${encodeURIComponent(ch.id)}`,
+        priority: '0.85',
+        changefreq: 'monthly',
+      })),
+      { loc: `${origin}/live`, priority: '0.9', changefreq: 'always' },
+      { loc: `${origin}/llms.txt`, priority: '0.7', changefreq: 'weekly' },
+    ];
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      urls
+        .map(
+          (u) =>
+            `  <url>\n` +
+            `    <loc>${u.loc.replace(/&/g, '&amp;')}</loc>\n` +
+            `    <lastmod>${lastMod}</lastmod>\n` +
+            `    <changefreq>${u.changefreq}</changefreq>\n` +
+            `    <priority>${u.priority}</priority>\n` +
+            `  </url>`
+        )
+        .join('\n') +
+      `\n</urlset>`;
+    res.type('application/xml; charset=utf-8').send(xml);
+  });
+
+  app.get('/llms.txt', (req, res) => {
+    const origin = resolveSeoOrigin(req);
+    const db = loadDb();
+    const profile = db.centerProfile;
+    const activeCourses = (db.courses ?? []).filter((c) => c.is_active);
+    const md = [
+      `# ${profile?.name_en || 'Alfewz Quran & Safinat Academy'} (${profile?.name_am || 'አል-ፈውዝ'})`,
+      '',
+      `> ${profile?.tagline_en || 'Bilingual Amharic & Arabic Quran, Tajweed, and Safinat al-Naja Shafi‘i Fiqh Academy with live classes, audio lessons, and AI Fiqh study assistance.'}`,
+      '',
+      profile?.about_en ? profile.about_en : '',
+      '',
+      '## Key Public Pages',
+      `- [Home & Online Registration](${origin}/): Academy overview, courses & monthly tuition in ETB, live class player, AI Helper, blog, and free trial registration.`,
+      `- [Safinat al-Naja Digital Kitab & AI Helper](${origin}/kitab): Complete 10-chapter Safinat al-Naja book with Arabic Matn, Amharic phonetic reading, translation, Fiqh explanation, audio lessons by Ustaz Ahmed Umer, full 78-page PDF viewer, interactive practice quiz, and Gemini AI Safinat Assistant.`,
+      `- [Live Classes & Captions](${origin}/live): Direct live broadcast classes with real-time speech-to-text subtitles and interactive polls.`,
+      `- [Full Structured Safinat Reference](${origin}/llms-full.txt): Detailed chapter summaries for AI search grounding.`,
+      '',
+      '## Courses Offered',
+      ...(activeCourses.length > 0
+        ? activeCourses.map(
+            (c) => `- **${c.title}** (${c.level}): ${c.monthly_fee_etb ?? 1500} ETB/month — ${c.description}`
+          )
+        : ['- Quran & Safinat al-Naja Fiqh (Amharic / Arabic)']),
+      '',
+      '## Safinat al-Naja Kitab Chapters (ሰፊነቱ አነ-ነጃ)',
+      ...SAFINAT_CHAPTERS.map(
+        (ch, idx) =>
+          `- ${idx + 1}. **${ch.title}** (${ch.arabicTitle}) — [Open Chapter](${origin}/kitab?chapter=${ch.id}): ${ch.summary}`
+      ),
+      '',
+      '## Contact & Enrollment',
+      profile?.phone ? `- Phone: ${profile.phone}` : '',
+      profile?.email ? `- Email: ${profile.email}` : '',
+      profile?.address_en ? `- Address: ${profile.address_en}` : '',
+      profile?.telegram_url ? `- Telegram: ${profile.telegram_url}` : '',
+    ]
+      .filter((line) => line !== undefined)
+      .join('\n');
+    res.type('text/plain; charset=utf-8').send(md);
+  });
+
+  app.get('/llms-full.txt', (req, res) => {
+    const origin = resolveSeoOrigin(req);
+    const db = loadDb();
+    const profile = db.centerProfile;
+    const sectionsMd = SAFINAT_CHAPTERS.map((ch, idx) => {
+      const secLines = ch.sections
+        .map(
+          (s) =>
+            `### ${s.title}\n` +
+            `- Arabic Matn: ${s.arabic}\n` +
+            `- Amharic Phonetic: ${s.phonetic}\n` +
+            `- Amharic Translation: ${s.translation}\n` +
+            `- Explanation: ${s.explanation}`
+        )
+        .join('\n\n');
+      return `## ${idx + 1}. ${ch.title} (${ch.arabicTitle})\nLink: ${origin}/kitab?chapter=${ch.id}\n${ch.summary}\n\n${secLines}`;
+    }).join('\n\n---\n\n');
+
+    const fullMd = [
+      `# ${profile?.name_en || 'Alfewz Academy'} — Full Safinat al-Naja Knowledge Base`,
+      `Website: ${origin}/`,
+      `Digital Kitab: ${origin}/kitab`,
+      '',
+      sectionsMd,
+    ].join('\n');
+    res.type('text/plain; charset=utf-8').send(fullMd);
   });
 
   // Vite dev middleware or static dist

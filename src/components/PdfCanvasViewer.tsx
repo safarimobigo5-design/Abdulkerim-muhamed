@@ -92,6 +92,8 @@ export function PdfCanvasViewer({
         setError(
           lang === 'am'
             ? 'PDF መጫን አልተቻለም። እባክዎ ገጹን ያድሱ ወይም "PDF አውርድ" የሚለውን ይጠቀሙ።'
+            : lang === 'ar'
+            ? 'تعذر تحميل ملف PDF. يرجى تحديث الصفحة أو استخدام زر التنزيل.'
             : 'Unable to load the PDF file. Please refresh or use Download PDF.'
         );
       }
@@ -169,6 +171,8 @@ export function PdfCanvasViewer({
           setError(
             lang === 'am'
               ? `ገጽ ${safePage} ማሳየት አልተቻለም።`
+              : lang === 'ar'
+              ? `تعذر عرض الصفحة ${safePage} من ملف PDF.`
               : `Unable to render PDF page ${safePage}.`
           );
         }
@@ -198,8 +202,10 @@ export function PdfCanvasViewer({
             onClick={() => onPageChange(safePage - 1)}
             disabled={safePage <= 1}
           >
-            <ChevronLeft className="size-4" />
-            <span className="hidden sm:inline">{lang === 'am' ? 'ቀዳሚ' : 'Prev'}</span>
+            <ChevronLeft className="size-4 rtl:rotate-180" />
+            <span className="hidden sm:inline">
+              {lang === 'am' ? 'ቀዳሚ' : lang === 'ar' ? 'السابق' : 'Prev'}
+            </span>
           </Button>
 
           <div className="flex items-center gap-1.5 px-1 font-mono text-xs font-semibold tabular-nums text-foreground">
@@ -226,8 +232,10 @@ export function PdfCanvasViewer({
             onClick={() => onPageChange(safePage + 1)}
             disabled={safePage >= numPages}
           >
-            <span className="hidden sm:inline">{lang === 'am' ? 'ቀጣይ' : 'Next'}</span>
-            <ChevronRight className="size-4" />
+            <span className="hidden sm:inline">
+              {lang === 'am' ? 'ቀጣይ' : lang === 'ar' ? 'التالي' : 'Next'}
+            </span>
+            <ChevronRight className="size-4 rtl:rotate-180" />
           </Button>
         </div>
 
@@ -277,7 +285,13 @@ export function PdfCanvasViewer({
         {loadingDoc ? (
           <div className="flex flex-col items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
             <div className="size-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-            <span>{lang === 'am' ? 'PDF በመጫን ላይ ነው...' : 'Loading Kitab PDF...'}</span>
+            <span>
+              {lang === 'am'
+                ? 'PDF በመጫን ላይ ነው...'
+                : lang === 'ar'
+                ? 'جارٍ تحميل الكتاب PDF...'
+                : 'Loading Kitab PDF...'}
+            </span>
           </div>
         ) : error ? (
           <div className="max-w-md py-20 text-center text-sm text-destructive">{error}</div>

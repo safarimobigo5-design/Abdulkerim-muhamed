@@ -14,9 +14,9 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { LivePenCanvas, type LiveAnnotationStroke } from './LivePenCanvas.tsx';
 import { Card } from './ui.tsx';
+import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
 import { useI18n } from '../lib/i18n.tsx';
 import { useHostBroadcastEchoGuard } from '../lib/liveHostGuard.ts';
 import {
@@ -139,8 +139,8 @@ export function PublicLivePlayer({
   const { t, lang } = useI18n();
 
   const [streamMeta, setStreamMeta] = useState<PublicStreamMeta>({
-    title_en: 'Alfewz Direct Live Broadcast',
-    title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል',
+    title_en: 'Al-Falah Direct Live Broadcast',
+    title_am: 'የአል-ፈላህ ቀጥታ ስርጭት ክፍል',
     embed_url: '',
     is_live: false,
   });
@@ -1355,7 +1355,14 @@ export function PublicLivePlayer({
     captionState.entries[captionState.entries.length - 1]?.text ||
     '';
 
-  const title = lang === 'en' ? streamMeta.title_en : streamMeta.title_am;
+  const title =
+    lang === 'am'
+      ? streamMeta.title_am
+      : lang === 'ar'
+      ? streamMeta.title_am === 'የአል-ፈላህ ቀጥታ ስርጭት ክፍል' || streamMeta.title_am === 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል'
+        ? 'البث المباشر | مركز الفلاح'
+        : streamMeta.title_en
+      : streamMeta.title_en;
 
   return (
     <Card className={compact ? 'overflow-hidden border-rose-500/40 p-0 shadow-lift' : 'overflow-hidden p-0'}>
@@ -1428,10 +1435,10 @@ export function PublicLivePlayer({
               (!remoteStream && !relayUrl && universalActive && (hostMode === 'audio' || !universalFrameUrl))) && (
               <div className="bg-hero pointer-events-none absolute inset-x-0 top-0 bottom-12 flex flex-col items-center justify-center px-6 text-center text-primary-foreground">
                 <img
-                  src={logoImg}
+                  src={CENTER_LOGO_URL}
                   alt={t('appName')}
                   referrerPolicy="no-referrer"
-                  className="mb-4 size-20 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+                  className="mb-4 h-20 w-28 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
                 />
                 <span className="inline-flex items-center gap-2 rounded-lg bg-emerald-600/95 px-3 py-1 text-xs font-bold text-white">
                   <Volume2 className="size-3.5 animate-pulse" />
@@ -1531,10 +1538,10 @@ export function PublicLivePlayer({
       ) : (
         <div className="bg-hero flex flex-col items-center justify-center px-6 py-14 text-center text-primary-foreground">
           <img
-            src={logoImg}
+            src={CENTER_LOGO_URL}
             alt={t('appName')}
             referrerPolicy="no-referrer"
-            className="mb-4 size-16 rounded-2xl bg-[#FDFBF6] p-1 object-cover shadow-lift ring-2 ring-white/25"
+            className="mb-4 h-16 w-24 rounded-2xl bg-white p-1 object-cover shadow-lift ring-2 ring-white/25"
           />
           <span className="inline-flex items-center gap-2 rounded-lg bg-rose-600/95 px-3 py-1 text-xs font-bold tracking-wider text-white">
             <Radio className="size-3.5 animate-pulse" />
@@ -1574,21 +1581,21 @@ export function PublicLivePlayer({
                   type="button"
                   disabled={pollBusy || !activePoll.isOpen}
                   onClick={() => void handleVotePoll(opt.id)}
-                  className={`relative w-full overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors ${
+                  className={`relative w-full overflow-hidden rounded-xl border px-3.5 py-2.5 text-start text-sm transition-colors ${
                     isMine
                       ? 'border-primary bg-primary/10 font-semibold'
                       : 'border-border bg-card hover:bg-muted/60'
                   } disabled:cursor-default`}
                 >
                   <div
-                    className="pointer-events-none absolute inset-y-0 left-0 bg-primary/15 transition-all duration-300"
+                    className="pointer-events-none absolute inset-y-0 start-0 bg-primary/15 transition-all duration-300"
                     style={{ width: `${pct}%` }}
                   />
                   <div className="relative flex items-center justify-between gap-2">
                     <span>
                       {opt.text}
                       {isMine && (
-                        <span className="ml-2 rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground">
+                        <span className="ms-2 rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground">
                           {t('votedBadge')}
                         </span>
                       )}
@@ -1665,7 +1672,7 @@ export function PublicLivePlayer({
               <>
                 {captionState.entries.map((entry) => (
                   <p key={entry.id} className="text-foreground">
-                    <span className="mr-2 font-mono text-[11px] text-muted-foreground">
+                    <span className="me-2 font-mono text-[11px] text-muted-foreground">
                       {new Date(entry.ts).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',

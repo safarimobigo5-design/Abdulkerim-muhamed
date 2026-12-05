@@ -89,7 +89,7 @@ export function MeetingsPage() {
   const [deleteTarget, setDeleteTarget] = useState<EnrichedSlot | null>(null);
   const [liveModal, setLiveModal] = useState(false);
   const [liveForm, setLiveForm] = useState({
-    title_en: 'Alfewz Direct Live Stream (StreamYard)',
+    title_en: 'Al-Falah Direct Live Stream (StreamYard)',
     title_am: 'ቀጥታ የስርጭት ክፍል (StreamYard Live)',
     url: 'https://streamyard.com/6nb4y3w24j',
     embed_url: '',
@@ -269,8 +269,8 @@ export function MeetingsPage() {
   }
 
   const liveStream: LiveStreamConfig = appData?.liveStream ?? {
-    title_en: 'Alfewz Direct Live Broadcast',
-    title_am: 'የአል-ፈውዝ ቀጥታ ስርጭት ክፍል',
+    title_en: 'Al-Falah Direct Live Broadcast',
+    title_am: 'የአል-ፈላህ ቀጥታ ስርጭት ክፍል',
     url: '',
     embed_url: '',
     is_live: false,

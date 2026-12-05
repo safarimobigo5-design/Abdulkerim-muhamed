@@ -2,15 +2,16 @@ import heroClassroomImg from '../assets/images/center_hero_classroom_17959459204
 import liveStudioImg from '../assets/images/center_live_studio_1795945921388.jpg';
 import libraryKitabImg from '../assets/images/center_library_kitab_1795945922927.jpg';
 import hifzCircleImg from '../assets/images/center_hifz_circle_1795945923383.jpg';
-import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import type { CenterPresetImageKey } from '../shared/types.ts';
+
+export const CENTER_LOGO_URL = '/assets/aistudio/image_4244b55a_67f1412b.jpg';
 
 export const CENTER_PRESET_IMAGES: Record<CenterPresetImageKey, string> = {
   hero_classroom: heroClassroomImg,
   live_studio: liveStudioImg,
   library_kitab: libraryKitabImg,
   hifz_circle: hifzCircleImg,
-  logo: logoImg,
+  logo: CENTER_LOGO_URL,
 };
 
 export function resolveCenterImage(

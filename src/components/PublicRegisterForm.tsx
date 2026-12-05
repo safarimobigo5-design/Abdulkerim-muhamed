@@ -21,7 +21,7 @@ export function PublicRegisterForm({
   compact?: boolean;
   onSwitchToCheckStatus?: (referenceCode: string, phone: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [enrollmentType, setEnrollmentType] = useState<'trial' | 'regular'>('trial');
@@ -56,7 +56,13 @@ export function PublicRegisterForm({
     e.preventDefault();
     setErrorMsg('');
     if (fullName.trim().length < 2 || phone.trim().length < 6) {
-      setErrorMsg('Please enter your full name and phone number.');
+      setErrorMsg(
+        lang === 'am'
+          ? 'እባክዎ ሙሉ ስምዎን እና ስልክ ቁጥርዎን ያስገቡ።'
+          : lang === 'ar'
+          ? 'يرجى إدخال الاسم الكامل ورقم الهاتف.'
+          : 'Please enter your full name and phone number.'
+      );
       return;
     }
     setBusy(true);
@@ -164,7 +170,7 @@ export function PublicRegisterForm({
           <button
             type="button"
             onClick={() => setEnrollmentType('trial')}
-            className={`rounded-xl border p-3.5 text-left transition-colors ${
+            className={`rounded-xl border p-3.5 text-start transition-colors ${
               enrollmentType === 'trial'
                 ? 'border-primary bg-primary/10 ring-1 ring-primary'
                 : 'border-border bg-background hover:border-primary/40'
@@ -187,7 +193,7 @@ export function PublicRegisterForm({
           <button
             type="button"
             onClick={() => setEnrollmentType('regular')}
-            className={`rounded-xl border p-3.5 text-left transition-colors ${
+            className={`rounded-xl border p-3.5 text-start transition-colors ${
               enrollmentType === 'regular'
                 ? 'border-primary bg-primary/10 ring-1 ring-primary'
                 : 'border-border bg-background hover:border-primary/40'

@@ -1,11 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Banknote,
+  BookOpen,
   Calendar,
+  Clock,
   ExternalLink,
+  FileText,
+  GraduationCap,
+  Headphones,
   Mail,
   MapPin,
+  Menu,
   MessageSquare,
   Phone,
   Play,
@@ -14,17 +20,20 @@ import {
   Send,
   Sparkles,
   Star,
+  X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import logoImg from '../assets/images/alfewz_academy_logo_1795704888637.jpg';
 import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
 import { PublicRegisterForm } from '../components/PublicRegisterForm.tsx';
 import { PublicRegistrationLookup } from '../components/PublicRegistrationLookup.tsx';
 import { PWAInstallButton } from '../components/PWAControls.tsx';
+import { SafinatAiAssistant } from '../components/SafinatAiAssistant.tsx';
 import { Button, Field, Input, LanguageSwitch, Modal, Select, Textarea } from '../components/ui.tsx';
+import { SAFINAT_CHAPTERS } from '../data/safinatChapters.ts';
 import { apiFetch } from '../lib/api.tsx';
-import { extractVideoEmbedInfo, resolveCenterImage } from '../lib/centerAssets.ts';
+import { CENTER_LOGO_URL, extractVideoEmbedInfo, resolveCenterImage } from '../lib/centerAssets.ts';
 import { useI18n } from '../lib/i18n.tsx';
+import { usePageSeo } from '../lib/seo.ts';
 import type { BlogPost, CenterMediaItem, PublicSiteBundle } from '../shared/types.ts';
 
 export function HomePage() {
@@ -40,6 +49,10 @@ export function HomePage() {
   const [activePost, setActivePost] = useState<BlogPost | null>(null);
   const [activeMedia, setActiveMedia] = useState<CenterMediaItem | null>(null);
   const [playingMediaId, setPlayingMediaId] = useState<string | null>(null);
+  const [previewChapterId, setPreviewChapterId] = useState<string>(SAFINAT_CHAPTERS[0].id);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [aiSeedPrompt, setAiSeedPrompt] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Public comment form
   const [cmtName, setCmtName] = useState('');
@@ -97,21 +110,44 @@ export function HomePage() {
   }
 
   const profile = bundle?.centerProfile;
-  const centerTitle = profile
-    ? lang === 'am'
-      ? profile.name_am
-      : profile.name_en
-    : t('appName');
-  const centerTagline = profile
-    ? lang === 'am'
-      ? profile.tagline_am
-      : profile.tagline_en
-    : t('appTagline');
-  const centerAbout = profile
-    ? lang === 'am'
-      ? profile.about_am
-      : profile.about_en
-    : t('studentPortalOnlyDesc');
+  const centerTitle =
+    lang === 'ar'
+      ? t('appName')
+      : profile
+      ? lang === 'am'
+        ? profile.name_am
+        : profile.name_en
+      : t('appName');
+  const centerTagline =
+    lang === 'ar'
+      ? t('appTagline')
+      : profile
+      ? lang === 'am'
+        ? profile.tagline_am
+        : profile.tagline_en
+      : t('appTagline');
+  const centerAbout =
+    lang === 'ar'
+      ? 'يقدّم مركز الفلاح للقرآن الكريم والعلوم الإسلامية تعليماً متقناً في تحفيظ القرآن الكريم والتجويد وكتاب سفينة النجاة بإشراف أساتذة مجازين ومتابعة أسبوعية مستمرة للطلاب في إثيوبيا وخارجها.'
+      : profile
+      ? lang === 'am'
+        ? profile.about_am
+        : profile.about_en
+      : t('studentPortalOnlyDesc');
+
+  const contactPhoneDisplay =
+    !profile?.phone || profile.phone === '+251 911 200 101' ? '0971307180' : profile.phone;
+  const contactPhoneHref = contactPhoneDisplay.startsWith('0')
+    ? `tel:+251${contactPhoneDisplay.slice(1).replace(/\s+/g, '')}`
+    : `tel:${contactPhoneDisplay.replace(/\s+/g, '')}`;
+  const contactEmail =
+    !profile?.email || profile.email === 'info@alfewzacademy.et'
+      ? 'abuanes0935@gmail.com'
+      : profile.email;
+  const contactTelegramUrl =
+    !profile?.telegram_url || profile.telegram_url === 'https://t.me/alfewzacademy'
+      ? 'https://t.me/alfelahacadamy'
+      : profile.telegram_url;
 
   const blogPosts = bundle?.blogPosts ?? [];
   const allMedia = bundle?.mediaItems ?? [];
@@ -119,6 +155,81 @@ export function HomePage() {
     mediaFilter === 'all' ? true : m.type === mediaFilter
   );
   const comments = bundle?.comments ?? [];
+  const previewChapter =
+    SAFINAT_CHAPTERS.find((c) => c.id === previewChapterId) ?? SAFINAT_CHAPTERS[0];
+  const previewSection = previewChapter.sections[0];
+
+  const homeSeoSchema = useMemo(() => {
+    const courseItems = (bundle?.courses ?? []).slice(0, 8).map((c) => ({
+      '@type': 'Course',
+      name: c.title,
+      description: `${c.level} — ${(c.monthly_fee_etb ?? 1500).toLocaleString()} ETB/month`,
+        provider: {
+          '@type': 'EducationalOrganization',
+          name: profile?.name_en || 'Al-Falah Center',
+        },
+      }));
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'EducationalOrganization',
+          name: profile?.name_en || 'Al-Falah Center',
+          alternateName: profile?.name_am || 'አል-ፈላህ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል',
+          description: profile?.about_en || centerAbout,
+          email: profile?.email || undefined,
+          telephone: profile?.phone || undefined,
+          address: {
+            '@type': 'PostalAddress',
+            streetAddress: profile?.address_en || 'Addis Ababa, Ethiopia',
+            addressCountry: 'ET',
+          },
+          sameAs: profile?.telegram_url ? [profile.telegram_url] : undefined,
+        },
+        {
+          '@type': 'Book',
+          name: 'Safinat al-Naja (سفينة النجاة) Digital Kitab',
+          inLanguage: ['ar', 'am', 'en'],
+          numberOfPages: 78,
+          translator: { '@type': 'Person', name: 'Ustaz Ahmed Umer' },
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: 'Can I read Safinat al-Naja and listen to audio lessons directly on the website?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Yes. All 10 chapters of Safinat al-Naja with Arabic Matn, Amharic phonetics, translation, 78-page PDF, 10 audio lessons by Ustaz Ahmed Umer, practice quiz, and AI Helper are open on /kitab.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'How do I join a free trial Quran class at Al-Falah Center?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Use the online registration form on the home page to book your free trial class, pick a program, and track approval status with your registration code.',
+              },
+            },
+          ],
+        },
+        ...courseItems,
+      ],
+    };
+  }, [bundle?.courses, centerAbout, profile]);
+
+  usePageSeo({
+    title:
+      lang === 'ar'
+        ? 'مركز الفلاح | مركز القرآن الكريم والعلوم الإسلامية'
+        : lang === 'am'
+        ? `${profile?.name_am || 'አል-ፈላህ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል'} | ቀጥታ ስርጭት፣ ሰፊና ኪታብ እና ኤአይ ረዳት`
+        : `${profile?.name_en || 'Al-Falah Center'} | Live Classes, Safinat Kitab & AI Helper`,
+    description: centerAbout.slice(0, 158),
+    path: '/',
+    schema: homeSeoSchema,
+  });
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -128,48 +239,83 @@ export function HomePage() {
           {/* Zone 1: Brand wordmark */}
           <Link to="/" className="flex shrink-0 items-center gap-3 whitespace-nowrap">
             <img
-              src={logoImg}
+              src={CENTER_LOGO_URL}
               alt={centerTitle}
               referrerPolicy="no-referrer"
-              className="size-10 shrink-0 rounded-xl bg-[#FDFBF6] p-0.5 object-cover shadow-soft ring-1 ring-white/25"
+              className="h-11 w-14 shrink-0 rounded-xl bg-white p-0.5 object-cover shadow-soft ring-1 ring-white/25"
             />
             <span className="font-display text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
               {t('appName')}
             </span>
           </Link>
 
-          {/* Zone 2: Primary navigation links (max 5 text links, single-line) */}
+          {/* Zone 2: Primary navigation links (5 concise single-line links) */}
           <nav className="hidden items-center gap-6 text-sm font-medium text-white/85 lg:flex">
-            <Link to="/live" className="whitespace-nowrap transition-colors hover:text-white">
-              {t('navLive')}
-            </Link>
-            <a href="#about" className="whitespace-nowrap transition-colors hover:text-white">
+            <a href="#about" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
               {t('navAbout')}
             </a>
-            <a href="#media" className="whitespace-nowrap transition-colors hover:text-white">
-              {t('navMedia')}
+            <a href="#courses" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
+              {t('navCourses')}
             </a>
-            <a href="#blog" className="whitespace-nowrap transition-colors hover:text-white">
-              {t('navBlog')}
+            <a href="#programs" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
+              {t('navPrograms')}
             </a>
-            <a href="#comments" className="whitespace-nowrap transition-colors hover:text-white">
-              {t('navComments')}
+            <Link to="/kitab" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
+              {t('navKitab')}
+            </Link>
+            <a href="#contact" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
+              {t('navContact')}
             </a>
           </nav>
 
-          {/* Zone 3: Language / Install / Primary Registration CTA */}
-          <div className="flex shrink-0 items-center gap-3">
+          {/* Zone 3: Language Switcher + Primary Registration CTA */}
+          <div className="flex shrink-0 items-center gap-2.5">
             <PWAInstallButton tone="dark" compact />
             <LanguageSwitch tone="dark" />
             <a
               href="#register"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gold px-4 text-xs font-semibold text-gold-foreground shadow-soft transition-opacity hover:opacity-95"
+              className="hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gold px-4 text-xs font-semibold text-gold-foreground shadow-soft transition-opacity hover:opacity-95 sm:inline-flex"
             >
               {t('trialHeroCta')}
-              <ArrowRight className="size-3.5" />
+              <ArrowRight className="size-3.5 rtl:rotate-180" />
             </a>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+              aria-label="Menu"
+              aria-expanded={mobileNavOpen}
+              className="inline-flex size-9 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white lg:hidden"
+            >
+              {mobileNavOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+            </button>
           </div>
         </div>
+
+        {/* Mobile quick navigation menu */}
+        {mobileNavOpen && (
+          <div className="border-t border-white/15 bg-black/20 px-6 py-3 lg:hidden">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 text-xs font-semibold text-white">
+              <a href="#about" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
+                {t('navAbout')}
+              </a>
+              <a href="#courses" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
+                {t('navCourses')}
+              </a>
+              <a href="#programs" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
+                {t('navPrograms')}
+              </a>
+              <Link to="/kitab" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
+                {t('navKitab')}
+              </Link>
+              <Link to="/live" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
+                {t('navLive')}
+              </Link>
+              <a href="#contact" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
+                {t('navContact')}
+              </a>
+            </div>
+          </div>
+        )}
 
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-6 pb-20 pt-8 lg:grid-cols-[1.1fr_0.9fr] lg:pb-24 lg:pt-12">
           <div>
@@ -188,8 +334,15 @@ export function HomePage() {
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-gold px-5 text-sm font-semibold text-gold-foreground shadow-soft transition-opacity hover:opacity-95"
               >
                 {t('heroRegisterNow')}
-                <ArrowRight className="size-4" />
+                <ArrowRight className="size-4 rtl:rotate-180" />
               </a>
+              <Link
+                to="/kitab"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/20"
+              >
+                <BookOpen className="size-4 text-gold" />
+                {t('navKitab')}
+              </Link>
               <Link
                 to="/live"
                 className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/20"
@@ -216,7 +369,27 @@ export function HomePage() {
           <PublicLivePlayer compact hideWhenOffline />
         </section>
 
-        {/* Free Trial Class & Monthly Tuition in Birr */}
+        {/* Credibility & Trust Metrics directly below Hero */}
+        <section aria-label={t('statsSectionAria')} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { value: t('statStudentsCount'), label: t('statStudentsLabel') },
+            { value: t('statExperienceCount'), label: t('statExperienceLabel') },
+            { value: t('statGraduatesCount'), label: t('statGraduatesLabel') },
+            { value: t('statDailyClassesCount'), label: t('statDailyClassesLabel') },
+          ].map((stat) => (
+            <div
+              key={stat.label}
+              className="rounded-2xl border border-border bg-card px-5 py-5 shadow-soft"
+            >
+              <p className="font-display text-3xl font-bold tracking-tight tabular-nums text-primary">
+                {stat.value}
+              </p>
+              <p className="mt-1.5 text-xs font-medium text-muted-foreground">{stat.label}</p>
+            </div>
+          ))}
+        </section>
+
+        {/* Free Trial Class & Monthly Tuition in Birr (About Us) */}
         <section id="about" className="grid gap-5 md:grid-cols-[1.15fr_0.95fr]">
           <div className="flex flex-col justify-between rounded-2xl border border-primary/25 bg-card p-6 shadow-soft">
             <div className="flex items-start gap-4">
@@ -245,7 +418,7 @@ export function HomePage() {
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-soft hover:opacity-95"
                 >
                   {t('trialHeroCta')}
-                  <ArrowRight className="size-3.5" />
+                  <ArrowRight className="size-3.5 rtl:rotate-180" />
                 </a>
                 <a
                   href="#register"
@@ -282,6 +455,337 @@ export function HomePage() {
                 ))}
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Core Courses Offered (Quran Hifz, Tajwid, Classical Kitab) */}
+        <section id="courses" className="space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold tracking-wide text-primary">
+                {t('coreCoursesEyebrow')}
+              </p>
+              <h2 className="mt-1 font-display text-3xl font-semibold text-foreground [text-wrap:balance]">
+                {t('coreCoursesTitle')}
+              </h2>
+              <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+                {t('coreCoursesSub')}
+              </p>
+            </div>
+            <a
+              href="#register"
+              onClick={() => setRegTab('register')}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-soft hover:opacity-95"
+            >
+              {t('courseEnrollCta')}
+              <ArrowRight className="size-3.5 rtl:rotate-180" />
+            </a>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-12">
+            {/* Marquee Course 01: Quran Hifz */}
+            <article className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft lg:col-span-6">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">
+                  01 · {t('courseHifzMeta')}
+                </p>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-foreground">
+                  {t('courseHifzTitle')}
+                </h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
+                  {t('courseHifzDesc')}
+                </p>
+              </div>
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <GraduationCap className="size-4 text-primary" />
+                  {t('statDailyClassesCount')}
+                </span>
+                <a
+                  href="#register"
+                  onClick={() => setRegTab('register')}
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                >
+                  {t('courseEnrollCta')}
+                  <ArrowRight className="size-3.5 rtl:rotate-180" />
+                </a>
+              </div>
+            </article>
+
+            {/* Course 02: Tajwid */}
+            <article className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft lg:col-span-3">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">
+                  02 · {t('courseTajwidMeta')}
+                </p>
+                <h3 className="mt-2 font-display text-xl font-semibold text-foreground">
+                  {t('courseTajwidTitle')}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {t('courseTajwidDesc')}
+                </p>
+              </div>
+              <div className="mt-5 border-t border-border pt-4 text-xs">
+                <a
+                  href="#register"
+                  onClick={() => setRegTab('register')}
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                >
+                  {t('courseEnrollCta')}
+                  <ArrowRight className="size-3.5 rtl:rotate-180" />
+                </a>
+              </div>
+            </article>
+
+            {/* Course 03: Kitab Studies */}
+            <article className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft lg:col-span-3">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">
+                  03 · {t('courseKitabMeta')}
+                </p>
+                <h3 className="mt-2 font-display text-xl font-semibold text-foreground">
+                  {t('courseKitabTitle')}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {t('courseKitabDesc')}
+                </p>
+              </div>
+              <div className="mt-5 border-t border-border pt-4 text-xs">
+                <Link
+                  to="/kitab"
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                >
+                  {t('openKitab')}
+                  <ArrowRight className="size-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        {/* Daily Programs & Learning Cohorts */}
+        <section id="programs" className="space-y-6">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-primary">
+              {t('programsSectionEyebrow')}
+            </p>
+            <h2 className="mt-1 font-display text-3xl font-semibold text-foreground [text-wrap:balance]">
+              {t('programsSectionTitle')}
+            </h2>
+            <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+              {t('programsSectionSub')}
+            </p>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-3">
+            {[
+              {
+                title: t('programMorningTitle'),
+                time: t('programMorningTime'),
+                desc: t('programMorningDesc'),
+                to: '#register',
+                cta: t('trialHeroCta'),
+                isRoute: false,
+              },
+              {
+                title: t('programEveningTitle'),
+                time: t('programEveningTime'),
+                desc: t('programEveningDesc'),
+                to: '#register',
+                cta: t('trialHeroCta'),
+                isRoute: false,
+              },
+              {
+                title: t('programWeekendTitle'),
+                time: t('programWeekendTime'),
+                desc: t('programWeekendDesc'),
+                to: '/live',
+                cta: t('heroWatchLive'),
+                isRoute: true,
+              },
+            ].map((prog) => (
+              <div
+                key={prog.title}
+                className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft"
+              >
+                <div>
+                  <p className="flex items-center gap-1.5 font-mono text-xs font-semibold text-primary">
+                    <Clock className="size-3.5 shrink-0" />
+                    <span>{prog.time}</span>
+                  </p>
+                  <h3 className="mt-2 font-display text-lg font-semibold text-foreground">
+                    {prog.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{prog.desc}</p>
+                </div>
+                <div className="mt-4 border-t border-border pt-3 text-xs">
+                  {prog.isRoute ? (
+                    <Link
+                      to={prog.to}
+                      className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                    >
+                      {prog.cta}
+                      <ArrowRight className="size-3.5 rtl:rotate-180" />
+                    </Link>
+                  ) : (
+                    <a
+                      href={prog.to}
+                      onClick={() => setRegTab('register')}
+                      className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                    >
+                      {prog.cta}
+                      <ArrowRight className="size-3.5 rtl:rotate-180" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Interactive Safinat al-Naja Kitab & AI Helper Section */}
+        <section id="kitab" className="space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">
+                {t('kitabSectionEyebrow')}
+              </p>
+              <h2 className="mt-1 font-display text-3xl font-semibold text-foreground [text-wrap:balance]">
+                {t('publicKitabTitle')}
+              </h2>
+              <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+                {t('publicKitabSub')}
+              </p>
+            </div>
+            <Link
+              to={`/kitab?chapter=${encodeURIComponent(previewChapter.id)}`}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-soft hover:opacity-95"
+            >
+              <BookOpen className="size-4" />
+              {t('openFullKitabPage')}
+              <ArrowRight className="size-3.5 rtl:rotate-180" />
+            </Link>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[1.08fr_0.92fr]">
+            {/* Interactive Kitab Chapter Explorer */}
+            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-5 shadow-soft">
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {SAFINAT_CHAPTERS.map((ch, idx) => {
+                    const active = ch.id === previewChapter.id;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setPreviewChapterId(ch.id)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                          active
+                            ? 'border-primary bg-primary text-primary-foreground shadow-sm'
+                            : 'border-border bg-background text-foreground hover:bg-muted'
+                        }`}
+                      >
+                        <span className="mr-1 font-mono opacity-75">{idx + 1}.</span>
+                        {ch.title}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-xl border border-border bg-muted/35 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                    <div>
+                      <h3 className="font-display text-lg font-semibold text-foreground">
+                        {previewChapter.title}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">{previewChapter.summary}</p>
+                    </div>
+                    <p dir="rtl" className="font-arabic text-xl font-bold text-primary">
+                      {previewChapter.arabicTitle}
+                    </p>
+                  </div>
+
+                  {previewSection && (
+                    <div className="mt-3 space-y-3">
+                      <p dir="rtl" className="font-arabic text-lg leading-[2.1] text-foreground">
+                        {previewSection.arabic}
+                      </p>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <div className="rounded-lg border border-border bg-card p-2.5">
+                          <p className="text-[11px] font-semibold text-primary">
+                            {t('amharicPhonetic')}
+                          </p>
+                          <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-foreground">
+                            {previewSection.phonetic}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border bg-card p-2.5">
+                          <p className="text-[11px] font-semibold text-primary">
+                            {t('amharicTranslation')}
+                          </p>
+                          <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-foreground">
+                            {previewSection.translation}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    to={`/kitab?chapter=${encodeURIComponent(previewChapter.id)}`}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-secondary px-3 text-xs font-semibold text-secondary-foreground hover:bg-primary hover:text-primary-foreground"
+                  >
+                    <BookOpen className="size-3.5" />
+                    {t('openKitab')}
+                  </Link>
+                  <Link
+                    to="/kitab?tab=audio"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    <Headphones className="size-3.5 text-primary" />
+                    {t('kitabTabAudio')}
+                  </Link>
+                  <Link
+                    to="/kitab?tab=book"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    <FileText className="size-3.5 text-primary" />
+                    {t('kitabTabBook')}
+                  </Link>
+                </div>
+
+                {previewSection && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setAiSeedPrompt(
+                        lang === 'am'
+                          ? `ስለ "${previewChapter.title}" በሰፊና ኪታብ መሰረት አብራራልኝ`
+                          : lang === 'ar'
+                          ? `اشرح لي فصل "${previewChapter.arabicTitle}" من كتاب سفينة النجاة.`
+                          : `Explain the chapter "${previewChapter.title}" from Safinat al-Naja.`
+                      )
+                    }
+                  >
+                    <Sparkles className="size-3.5 text-primary" />
+                    {t('askAiAboutSection')}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Embedded Safinat & Academy AI Helper */}
+            <SafinatAiAssistant
+              activeChapterId={previewChapter.id}
+              initialPrompt={aiSeedPrompt}
+              onSelectChapter={(chId) => setPreviewChapterId(chId)}
+            />
           </div>
         </section>
 
@@ -350,7 +854,7 @@ export function HomePage() {
                               ? setPlayingMediaId(item.id)
                               : setActiveMedia(item)
                           }
-                          className="block w-full text-left"
+                          className="block w-full text-start"
                         >
                           <img
                             src={resolveCenterImage(item.url, item.preset_image)}
@@ -432,7 +936,7 @@ export function HomePage() {
                           className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
                         >
                           {t('readFullArticle')}
-                          <ArrowRight className="size-3.5" />
+                          <ArrowRight className="size-3.5 rtl:rotate-180" />
                         </button>
                       </div>
                     </div>
@@ -608,6 +1112,82 @@ export function HomePage() {
             )}
           </div>
         </section>
+
+        {/* Direct Contact Section (ያግኙን / Contact Us) */}
+        <section id="contact" className="space-y-6">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-primary">
+              {t('contactSectionEyebrow')}
+            </p>
+            <h2 className="mt-1 font-display text-3xl font-semibold text-foreground [text-wrap:balance]">
+              {t('contactSectionTitle')}
+            </h2>
+            <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+              {t('contactSectionSub')}
+            </p>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-3">
+            <a
+              href={contactPhoneHref}
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
+            >
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{t('contactPhoneLabel')}</p>
+                <p
+                  dir="ltr"
+                  className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-primary"
+                >
+                  {contactPhoneDisplay}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <Phone className="size-3.5" />
+                {t('contactCallNow')}
+              </p>
+            </a>
+
+            <a
+              href={`mailto:${contactEmail}`}
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
+            >
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{t('contactEmailLabel')}</p>
+                <p
+                  dir="ltr"
+                  className="mt-2 break-all font-mono text-lg font-semibold text-foreground group-hover:text-primary"
+                >
+                  {contactEmail}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <Mail className="size-3.5" />
+                {t('contactEmailNow')}
+              </p>
+            </a>
+
+            <a
+              href={contactTelegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
+            >
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{t('contactLinkLabel')}</p>
+                <p
+                  dir="ltr"
+                  className="mt-2 break-all font-mono text-base font-semibold text-foreground group-hover:text-primary"
+                >
+                  {contactTelegramUrl}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <ExternalLink className="size-3.5" />
+                {t('contactOpenTelegram')}
+              </p>
+            </a>
+          </div>
+        </section>
       </main>
 
       {/* Clean Grounded Footer */}
@@ -617,54 +1197,68 @@ export function HomePage() {
             <p className="font-display text-base font-semibold text-foreground">{centerTitle}</p>
             <p>{centerTagline}</p>
           </div>
-          <div className="space-y-1.5">
-            {profile?.phone && (
-              <p className="flex items-center gap-2">
-                <Phone className="size-3.5 text-primary" />
-                {profile.phone}
-              </p>
-            )}
-            {profile?.email && (
-              <p className="flex items-center gap-2">
-                <Mail className="size-3.5 text-primary" />
-                {profile.email}
-              </p>
-            )}
+          <div className="space-y-2">
+            <p className="flex items-center gap-2">
+              <Phone className="size-3.5 shrink-0 text-primary" />
+              <a
+                href={contactPhoneHref}
+                dir="ltr"
+                className="font-mono font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {contactPhoneDisplay}
+              </a>
+            </p>
+            <p className="flex items-center gap-2">
+              <Mail className="size-3.5 shrink-0 text-primary" />
+              <a
+                href={`mailto:${contactEmail}`}
+                dir="ltr"
+                className="font-mono font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {contactEmail}
+              </a>
+            </p>
+            <p className="flex items-center gap-2">
+              <ExternalLink className="size-3.5 shrink-0 text-primary" />
+              <a
+                href={contactTelegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                dir="ltr"
+                className="font-mono font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {contactTelegramUrl}
+              </a>
+            </p>
             {profile && (
               <p className="flex items-center gap-2">
-                <MapPin className="size-3.5 text-primary" />
-                {lang === 'am' ? profile.address_am : profile.address_en}
+                <MapPin className="size-3.5 shrink-0 text-primary" />
+                {lang === 'ar'
+                  ? 'أديس أبابا، إثيوبيا · دراسة عن بُعد حول العالم'
+                  : lang === 'am'
+                  ? profile.address_am
+                  : profile.address_en}
               </p>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-4 lg:justify-end">
-            {profile?.telegram_url && (
-              <a
-                href={profile.telegram_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-              >
-                Telegram
-                <ExternalLink className="size-3" />
-              </a>
-            )}
+            <a href="#about" className="hover:text-foreground hover:underline">
+              {t('navAbout')}
+            </a>
+            <a href="#courses" className="hover:text-foreground hover:underline">
+              {t('navCourses')}
+            </a>
+            <a href="#programs" className="hover:text-foreground hover:underline">
+              {t('navPrograms')}
+            </a>
+            <Link to="/kitab" className="hover:text-foreground hover:underline">
+              {t('navKitab')}
+            </Link>
             <Link to="/live" className="hover:text-foreground hover:underline">
               {t('liveStream')}
             </Link>
-            <a
-              href="#register"
-              onClick={() => setRegTab('register')}
-              className="hover:text-foreground hover:underline"
-            >
-              {t('trialHeroCta')}
-            </a>
-            <a
-              href="#register"
-              onClick={() => setRegTab('status')}
-              className="hover:text-foreground hover:underline"
-            >
-              {t('checkRegStatusTab')}
+            <a href="#contact" className="hover:text-foreground hover:underline">
+              {t('navContact')}
             </a>
             {bundle?.showAdminFooterLink && (
               <Link to="/login/admin" className="hover:text-foreground hover:underline">
@@ -720,6 +1314,33 @@ export function HomePage() {
             )}
           </div>
         )}
+      </Modal>
+
+      {/* Floating Quick AI Helper Button */}
+      <button
+        type="button"
+        onClick={() => setAiDrawerOpen(true)}
+        className="fixed bottom-5 end-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-primary px-4 py-3 text-xs font-semibold text-primary-foreground shadow-lift transition-transform hover:scale-[1.02]"
+      >
+        <Sparkles className="size-4 text-gold" />
+        <span>{t('aiHelperOpenFloating')}</span>
+      </button>
+
+      {/* AI Helper Drawer Modal */}
+      <Modal
+        open={aiDrawerOpen}
+        onClose={() => setAiDrawerOpen(false)}
+        title={t('aiHelperTitle')}
+        maxWidth="max-w-2xl"
+      >
+        <SafinatAiAssistant
+          activeChapterId={previewChapterId}
+          compact
+          onSelectChapter={(chId) => {
+            setPreviewChapterId(chId);
+            setAiDrawerOpen(false);
+          }}
+        />
       </Modal>
     </div>
   );
