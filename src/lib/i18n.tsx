@@ -446,6 +446,8 @@ const DICT: Record<string, [string, string]> = {
   viewDetails: ['View details', 'ዝርዝር እይ'],
   // Safinat Study Companion
   studyHome: ['Safinat Study', 'ሰፊና ጥናት (SRS)'],
+  quranStudy: ['Quran for All', 'ቁርዓን ለሁሉም'],
+  nooraniyaStudy: ['Al-Nooraniya', 'ቃዒዳ ኑራኒያ'],
   studyLibrary: ['Digital Kitab', 'ዲጂታል ኪታብ'],
   studyBook: ['Kitab Pages', 'የመጽሐፍ ገጾች'],
   studyAudio: ['Audio Lessons', 'የድምፅ ትምህርቶች'],
@@ -1238,6 +1240,16 @@ const DICT: Record<string, [string, string]> = {
     'This link uses the public app address so students can open it directly on their phone without signing into AI Studio.',
     'ይህ ሊንክ ተማሪዎች በስልካቸው ሲከፍቱት ወደ AI Studio ሳይገቡ ቀጥታ ወደ ፖርታሉ እንዲገቡ ተደርጎ ተዘጋጅቷል።',
   ],
+  navQuran: ['Quran for All', 'ቁርዓን ለሁሉም'],
+  quranSpotlightEyebrow: ['Interactive Mushaf & Recitation Coach', 'ድምጽ፣ ከለር ሙስሐፍ እና ተስሚዕ'],
+  quranSpotlightTitle: ['Quran for All — Colored Pages, 10 Qaris & Live Error Alert', 'ቁርዓን ለሁሉም — ከለር ሙስሐፍ፣ 10 ቃሪኦች እና ስህተት አራሚ'],
+  quranSpotlightSub: [
+    'Read 604 color-coded Tajweed pages, repeat any Ayah at least 7 times with 10 famous Qaris, recite live with automatic error beep & >3 mistake guidance, mark your study stop, and get 3x daily voice calls.',
+    'ከለር የተቀባ 604 የቁርዓን ገጾች፣ ከ10 ታዋቂ ቃሪኦች ቢያንስ 7 ጊዜ እየደጋገሙ ማዳመጥ፣ ሲያነቡ ስህተት ሲኖር ጢርር እያለ ከ3 በላይ ከሆነ የሚናገር፣ ያቆሙበት ምልክት እና በቀን 3 ጊዜ ስም እየጠራ የሚቀሰቅስ።',
+  ],
+  openQuranStudioCta: ['Open Quran for All', 'ቁርዓን ለሁሉምን ክፈት'],
+  navNooraniya: ['Al-Nooraniya', 'ኑራኒያ'],
+  openNooraniyaStudioCta: ['Open Nooraniya (Color & Voice)', 'ኑራኒያ በከለር እና በድምጽ ክፈት'],
   navKitab: ['Safinat Kitab', 'ሰፊና ኪታብ'],
   publicKitabTitle: ['Safinat al-Naja Digital Kitab', 'ሰፊነቱ አነ-ነጃ ዲጂታል ኪታብ'],
   publicKitabSub: [
@@ -1414,6 +1426,16 @@ const AR_DICT: Record<string, string> = {
   loginSub: 'استخدم البريد الإلكتروني وكلمة المرور الممنوحة من الإدارة.',
   signInGoogle: 'المتابعة عبر Google',
   navLive: 'البث المباشر',
+  navQuran: 'القرآن للجميع',
+  quranStudy: 'القرآن للجميع',
+  quranSpotlightEyebrow: 'مصحف ملون بالصوت والتصحيح الذكي',
+  quranSpotlightTitle: 'القرآن للجميع — صفحات ملونة، ١٠ قراء وتسميع مباشر',
+  quranSpotlightSub:
+    'تصفح صفحات المصحف الملون بالتجويد، وكرر التلاوة ٧ مرات فأكثر مع ١٠ قراء مشهورين، مع تنبيه فوري عند الخطأ وتنبيه أكثر من ٣ أخطاء، وعلامة توقف، ومنبه يومي ٣ مرات بذكر اسم الطالب.',
+  openQuranStudioCta: 'افتح القرآن للجميع',
+  navNooraniya: 'النورانية',
+  nooraniyaStudy: 'القاعدة النورانية',
+  openNooraniyaStudioCta: 'افتح القاعدة النورانية (ألوان وصوت)',
   navKitab: 'كتاب السفينة',
   navAbout: 'من نحن',
   navCourses: 'الدورات',
@@ -1663,6 +1685,15 @@ const Context = createContext<I18nCtx | null>(null);
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => {
     if (typeof window !== 'undefined') {
+      try {
+        const paramLang = new URLSearchParams(window.location.search).get('lang');
+        if (paramLang === 'en' || paramLang === 'am' || paramLang === 'ar') {
+          window.localStorage.setItem('lang', paramLang);
+          return paramLang;
+        }
+      } catch {
+        // ignore URL parse failure
+      }
       const saved = window.localStorage.getItem('lang');
       if (saved === 'en' || saved === 'am' || saved === 'ar') return saved;
     }

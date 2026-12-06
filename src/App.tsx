@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { OfflineIndicator } from './components/PWAControls.tsx';
+import { QuranStudyScheduler } from './components/QuranStudyScheduler.tsx';
 import { Card, EmptyState } from './components/ui.tsx';
 import { ToastProvider } from './lib/api.tsx';
 import { FirebaseProvider } from './lib/firebaseProvider.tsx';
@@ -25,6 +26,8 @@ import { MyExamsPage } from './pages/MyExamsPage.tsx';
 import { NotificationsPage } from './pages/NotificationsPage.tsx';
 import { PayrollPage } from './pages/PayrollPage.tsx';
 import { PublicLiveWatchPage } from './pages/PublicLiveWatchPage.tsx';
+import { PublicNooraniyaPage } from './pages/PublicNooraniyaPage.tsx';
+import { PublicQuranPage } from './pages/PublicQuranPage.tsx';
 import { PublicSafinatPage } from './pages/PublicSafinatPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.tsx';
@@ -64,9 +67,12 @@ export default function App() {
           <OfflineIndicator />
           <FirebaseProvider>
             <BrowserRouter>
+              <QuranStudyScheduler />
               <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/live" element={<PublicLiveWatchPage />} />
+            <Route path="/quran" element={<PublicQuranPage />} />
+            <Route path="/nooraniya" element={<PublicNooraniyaPage />} />
             <Route path="/kitab" element={<PublicSafinatPage />} />
             <Route path="/embed/live" element={<EmbedLivePage />} />
             <Route path="/embed/register" element={<EmbedRegisterPage />} />
@@ -281,6 +287,22 @@ export default function App() {
                 element={
                   <Guard tab="studyCertificate">
                     <StudyCertificatePage />
+                  </Guard>
+                }
+              />
+              <Route
+                path="quran"
+                element={
+                  <Guard tab="quranStudy">
+                    <PublicQuranPage embedded />
+                  </Guard>
+                }
+              />
+              <Route
+                path="nooraniya"
+                element={
+                  <Guard tab="nooraniyaStudy">
+                    <PublicNooraniyaPage embedded />
                   </Guard>
                 }
               />

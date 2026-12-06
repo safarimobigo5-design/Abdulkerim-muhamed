@@ -9,11 +9,19 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   analyzeStudentNotes,
   askSafinatAssistant,
+  generateNooraniyaTileSpeech,
+  generateQuranCoachSpeech,
+  generateStudyCallSpeech,
   hasGeminiApiKey,
+  isNooraniyaTileCached,
   prioritizeFollowupCases,
   startLiveTranscriptionSession,
+  verifyNooraniyaRecitationAudio,
+  verifyQuranRecitationAudio,
   type LiveTranscriptionHandle,
+  type NooraniyaVoiceId,
 } from './server/ai.ts';
+import { QURAN_RECITERS, getQuranMeta, getQuranPage } from './server/quranService.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_CHAPTERS } from './src/data/safinatChapters.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
@@ -47,6 +55,8 @@ import type {
   LeaveReason,
   PayrollAdjustment,
   PayrollRunLine,
+  QuranBookmark,
+  QuranStudentSchedule,
   Role,
   StaffAttendanceRecord,
   StaffAttendanceStatus,
@@ -6483,6 +6493,405 @@ async function startServer() {
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Quran for All (ቁርአን ለሁሉም): Mushaf Pages, 10 Qaris, Bookmarks, Recitation Check & 3x Daily Study Voice Caller
+  // ---------------------------------------------------------------------------
+  app.get('/api/quran/meta', async (_req, res) => {
+    try {
+      const meta = await getQuranMeta();
+      res.json({ reciters: QURAN_RECITERS, ...meta });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to load Quran metadata',
+        reciters: QURAN_RECITERS,
+      });
+    }
+  });
+
+  app.get('/api/quran/page/:page', async (req, res) => {
+    const num = Number(req.params.page);
+    if (!Number.isFinite(num) || num < 1 || num > 604) {
+      res.status(400).json({ error: 'Page must be between 1 and 604' });
+      return;
+    }
+    try {
+      const payload = await getQuranPage(num);
+      res.json(payload);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to load Quran page',
+      });
+    }
+  });
+
+  app.get('/api/quran/bookmark', (req, res) => {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const db = loadDb();
+    const sess = token ? db.sessions[token] : undefined;
+    const rawKey = typeof req.query.learnerKey === 'string' ? req.query.learnerKey.trim() : '';
+    const key = sess?.userId ? `user:${sess.userId}` : rawKey ? `guest:${rawKey.slice(0, 80)}` : '';
+    if (!key) {
+      res.json({ bookmark: null });
+      return;
+    }
+    res.json({ bookmark: db.quranBookmarks[key] ?? null });
+  });
+
+  app.post('/api/quran/bookmark', (req, res) => {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const db = loadDb();
+    const sess = token ? db.sessions[token] : undefined;
+    const body = (req.body ?? {}) as Partial<QuranBookmark> & { learnerKey?: string };
+    const rawKey = typeof body.learnerKey === 'string' ? body.learnerKey.trim() : '';
+    const key = sess?.userId ? `user:${sess.userId}` : rawKey ? `guest:${rawKey.slice(0, 80)}` : '';
+    if (!key) {
+      res.status(400).json({ error: 'learnerKey is required' });
+      return;
+    }
+    const pageNum = Math.max(1, Math.min(604, Math.floor(Number(body.page_number) || 1)));
+    const surahNum = Math.max(1, Math.min(114, Math.floor(Number(body.surah_number) || 1)));
+    const ayahNum = Math.max(1, Math.min(286, Math.floor(Number(body.ayah_number) || 1)));
+    const repeatCount = Math.max(7, Math.min(99, Math.floor(Number(body.repeat_count) || 7)));
+    const reciterId = QURAN_RECITERS.some((r) => r.id === body.reciter_id)
+      ? String(body.reciter_id)
+      : QURAN_RECITERS[0].id;
+
+    const bookmark: QuranBookmark = {
+      learner_key: key,
+      student_name: (body.student_name ?? '').trim().slice(0, 100) || undefined,
+      surah_number: surahNum,
+      surah_name_ar: String(body.surah_name_ar ?? '').slice(0, 80),
+      surah_name_en: String(body.surah_name_en ?? '').slice(0, 80),
+      ayah_number: ayahNum,
+      page_number: pageNum,
+      reciter_id: reciterId,
+      repeat_count: repeatCount,
+      note: (body.note ?? '').trim().slice(0, 200) || undefined,
+      updated_at: new Date().toISOString(),
+    };
+    db.quranBookmarks[key] = bookmark;
+    saveDb();
+    res.json({ ok: true, bookmark });
+  });
+
+  app.get('/api/quran/schedules', (_req, res) => {
+    const db = loadDb();
+    res.json({ schedules: db.quranStudySchedules ?? [] });
+  });
+
+  app.post('/api/quran/schedules', (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`qsch:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      id?: string;
+      student_id?: string | null;
+      full_name?: string;
+      phone?: string;
+      times?: unknown;
+      enabled?: unknown;
+    };
+    const cleanName = (body.full_name ?? '').trim().slice(0, 120);
+    if (cleanName.length < 2) {
+      res.status(400).json({ error: 'Student full name is required.' });
+      return;
+    }
+    const rawTimes = Array.isArray(body.times) ? body.times : [];
+    const fallbackTimes: [string, string, string] = ['06:30', '16:00', '20:00'];
+    const parsedTimes: [string, string, string] = [0, 1, 2].map((idx) => {
+      const candidate = typeof rawTimes[idx] === 'string' ? rawTimes[idx].trim() : '';
+      return /^\d{2}:\d{2}$/.test(candidate) ? candidate : fallbackTimes[idx];
+    }) as [string, string, string];
+
+    const db = loadDb();
+    const nowIso = new Date().toISOString();
+    const existing = body.id
+      ? db.quranStudySchedules.find((s) => s.id === body.id)
+      : db.quranStudySchedules.find(
+          (s) => s.full_name.trim().toLowerCase() === cleanName.toLowerCase()
+        );
+
+    if (existing) {
+      existing.full_name = cleanName;
+      existing.phone = (body.phone ?? existing.phone ?? '').trim().slice(0, 40);
+      existing.times = parsedTimes;
+      existing.enabled = body.enabled === undefined ? existing.enabled : Boolean(body.enabled);
+      existing.updated_at = nowIso;
+      saveDb();
+      res.json({ ok: true, schedule: existing });
+      return;
+    }
+
+    const created: QuranStudentSchedule = {
+      id: makeId('qsch'),
+      student_id: body.student_id ?? null,
+      full_name: cleanName,
+      phone: (body.phone ?? '').trim().slice(0, 40),
+      times: parsedTimes,
+      enabled: body.enabled === undefined ? true : Boolean(body.enabled),
+      last_called_slots: {},
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    db.quranStudySchedules.unshift(created);
+    saveDb();
+    res.status(201).json({ ok: true, schedule: created });
+  });
+
+  app.post('/api/quran/schedules/mark-called', (req, res) => {
+    const body = (req.body ?? {}) as { id?: string; slotIndex?: number; localDate?: string };
+    const id = (body.id ?? '').trim();
+    const slotIdx = Math.max(0, Math.min(2, Math.floor(Number(body.slotIndex) || 0)));
+    const localDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.localDate ?? ''))
+      ? String(body.localDate)
+      : new Date().toISOString().slice(0, 10);
+    const db = loadDb();
+    const item = db.quranStudySchedules.find((s) => s.id === id);
+    if (!item) {
+      res.status(404).json({ error: 'Schedule not found' });
+      return;
+    }
+    if (!item.last_called_slots) item.last_called_slots = {};
+    item.last_called_slots[`slot_${slotIdx}`] = localDate;
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/quran/study-call-tts', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      studentName?: string;
+      slotLabel?: string;
+      lang?: string;
+    };
+    const studentName = (body.studentName ?? '').trim().slice(0, 100);
+    if (!studentName) {
+      res.status(400).json({ error: 'studentName is required' });
+      return;
+    }
+    const lang = body.lang === 'ar' || body.lang === 'en' || body.lang === 'am' ? body.lang : 'am';
+    const slotLabel = (body.slotLabel ?? '').trim().slice(0, 40) || '1';
+    try {
+      const audio = await generateStudyCallSpeech({ studentName, slotLabel, lang });
+      res.json(audio);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/quran/coach-tts', async (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`qcoach:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many voice coach requests. Please wait a moment.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { text?: string; lang?: string };
+    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 420) : '';
+    if (!text) {
+      res.status(400).json({ error: 'text is required' });
+      return;
+    }
+    const lang = body.lang === 'ar' || body.lang === 'en' || body.lang === 'am' ? body.lang : 'am';
+    try {
+      const audio = await generateQuranCoachSpeech({ text, lang });
+      res.json(audio);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/quran/check-recitation', express.json({ limit: '4mb' }), async (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`qrec:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many recitation checks. Please wait a moment.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      audioBase64?: string;
+      mimeType?: string;
+      expectedArabic?: string;
+      expectedTajweed?: string;
+      ayahNumber?: number;
+      followingAyahs?: Array<{ numberInSurah?: number; textClean?: string }>;
+      lang?: string;
+    };
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const expectedArabic = typeof body.expectedArabic === 'string' ? body.expectedArabic.trim() : '';
+    if (!audioBase64 || !expectedArabic) {
+      res.status(400).json({ error: 'audioBase64 and expectedArabic are required' });
+      return;
+    }
+    const expectedTajweed =
+      typeof body.expectedTajweed === 'string' ? body.expectedTajweed.trim().slice(0, 4000) : undefined;
+    const ayahNumber =
+      typeof body.ayahNumber === 'number' && Number.isFinite(body.ayahNumber) && body.ayahNumber > 0
+        ? Math.floor(body.ayahNumber)
+        : undefined;
+    const followingAyahs = Array.isArray(body.followingAyahs)
+      ? body.followingAyahs
+          .filter((item) => item && typeof item.textClean === 'string' && item.textClean.trim().length > 0)
+          .slice(0, 20)
+          .map((item, idx) => ({
+            numberInSurah:
+              typeof item.numberInSurah === 'number' && Number.isFinite(item.numberInSurah)
+                ? Math.floor(item.numberInSurah)
+                : (ayahNumber ?? 1) + idx + 1,
+            textClean: String(item.textClean).trim().slice(0, 1200),
+          }))
+      : undefined;
+
+    const lang = body.lang === 'ar' || body.lang === 'en' || body.lang === 'am' ? body.lang : 'am';
+    try {
+      const result = await verifyQuranRecitationAudio({
+        audioBase64,
+        mimeType: body.mimeType || 'audio/webm',
+        expectedArabic,
+        expectedTajweed,
+        ayahNumber,
+        followingAyahs,
+        lang,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  const nooraniyaAudioBurst = new Map<string, { count: number; resetAt: number }>();
+  function checkNooraniyaAudioRateLimit(ipKey: string): boolean {
+    const now = Date.now();
+    const cur = nooraniyaAudioBurst.get(ipKey);
+    if (!cur || now > cur.resetAt) {
+      nooraniyaAudioBurst.set(ipKey, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (cur.count >= 240) return false;
+    cur.count += 1;
+    return true;
+  }
+
+  app.get('/api/nooraniya/audio', async (req, res) => {
+    const text = typeof req.query.text === 'string' ? req.query.text.trim().slice(0, 260) : '';
+    const rawVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : 'Kore';
+    const voice: NooraniyaVoiceId =
+      rawVoice === 'Fenrir' || rawVoice === 'Aoede' || rawVoice === 'Zephyr' || rawVoice === 'Kore'
+        ? rawVoice
+        : 'Kore';
+    if (!text) {
+      res.status(400).json({ error: 'text query param required' });
+      return;
+    }
+    if (!isNooraniyaTileCached(text, voice)) {
+      const ipKey = req.ip || 'unknown';
+      if (!checkNooraniyaAudioRateLimit(ipKey)) {
+        res.status(429).json({ error: 'Too many uncached audio requests. Please wait a moment.' });
+        return;
+      }
+    }
+    try {
+      const audio = await generateNooraniyaTileSpeech({ text, voice });
+      const buf = Buffer.from(audio.audioBase64, 'base64');
+      res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.send(buf);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/nooraniya/speak', async (req, res) => {
+    const body = (req.body ?? {}) as { text?: string; voice?: string };
+    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 260) : '';
+    const voice: NooraniyaVoiceId =
+      body.voice === 'Fenrir' || body.voice === 'Aoede' || body.voice === 'Zephyr' || body.voice === 'Kore'
+        ? body.voice
+        : 'Kore';
+    if (!text) {
+      res.status(400).json({ error: 'text is required' });
+      return;
+    }
+    if (!isNooraniyaTileCached(text, voice)) {
+      const ipKey = req.ip || 'unknown';
+      if (!checkNooraniyaAudioRateLimit(ipKey)) {
+        res.status(429).json({ error: 'Too many audio requests. Please wait a moment.' });
+        return;
+      }
+    }
+    try {
+      const audio = await generateNooraniyaTileSpeech({ text, voice });
+      res.json(audio);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/nooraniya/check-recitation', express.json({ limit: '4mb' }), async (req, res) => {
+    const ipKey = req.ip || 'unknown';
+    if (!checkPublicSubmissionRateLimit(`noorani-rec:${ipKey}`)) {
+      res.status(429).json({ error: 'Too many recitation checks. Please wait a moment.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      audioBase64?: string;
+      mimeType?: string;
+      lessonTitle?: string;
+      ruleFocus?: string;
+      expectedArabic?: string;
+      expectedPhonetic?: string;
+      followingItems?: Array<{ id?: string; arabic?: string; phonetic?: string }>;
+      lang?: string;
+    };
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const expectedArabic = typeof body.expectedArabic === 'string' ? body.expectedArabic.trim() : '';
+    if (!audioBase64 || !expectedArabic) {
+      res.status(400).json({ error: 'audioBase64 and expectedArabic are required' });
+      return;
+    }
+    const followingItems = Array.isArray(body.followingItems)
+      ? body.followingItems
+          .filter((item) => item && typeof item.arabic === 'string' && item.arabic.trim().length > 0)
+          .slice(0, 16)
+          .map((item) => ({
+            id: typeof item.id === 'string' ? item.id.slice(0, 40) : undefined,
+            arabic: String(item.arabic).trim().slice(0, 120),
+            phonetic: typeof item.phonetic === 'string' ? item.phonetic.trim().slice(0, 80) : undefined,
+          }))
+      : undefined;
+    const lang = body.lang === 'ar' || body.lang === 'en' || body.lang === 'am' ? body.lang : 'am';
+    try {
+      const result = await verifyNooraniyaRecitationAudio({
+        audioBase64,
+        mimeType: body.mimeType || 'audio/webm',
+        lessonTitle: typeof body.lessonTitle === 'string' ? body.lessonTitle.trim().slice(0, 140) : undefined,
+        ruleFocus: typeof body.ruleFocus === 'string' ? body.ruleFocus.trim().slice(0, 200) : undefined,
+        expectedArabic,
+        expectedPhonetic:
+          typeof body.expectedPhonetic === 'string' ? body.expectedPhonetic.trim().slice(0, 80) : undefined,
+        followingItems,
+        lang,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
   app.get('/api/public/blog', (req, res) => {
     const db = loadDb();
     const slug = typeof req.query.slug === 'string' ? req.query.slug.trim() : '';
@@ -6656,6 +7065,19 @@ async function startServer() {
     };
 
     db.students.unshift(student);
+    const nowIso = new Date().toISOString();
+    const startTimeSlot = cleanPrefStart || '06:30';
+    db.quranStudySchedules.unshift({
+      id: `qsch-${student.id}`,
+      student_id: student.id,
+      full_name: student.full_name,
+      phone: student.phone,
+      times: [startTimeSlot, '16:00', '20:00'],
+      enabled: true,
+      last_called_slots: {},
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
     const typeLabelEn = cleanEnrollmentType === 'trial' ? 'Free Trial Class' : `${computedFeeEtb} ETB`;
     const typeLabelAm = cleanEnrollmentType === 'trial' ? 'ነጻ የሙከራ ክላስ' : `${computedFeeEtb} ብር`;
     for (const targetRole of ['finance', 'admin', 'owner', 'operator'] as Role[]) {

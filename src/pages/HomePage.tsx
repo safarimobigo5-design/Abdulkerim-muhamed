@@ -260,8 +260,8 @@ export function HomePage() {
             </span>
           </Link>
 
-          {/* Zone 2: Primary navigation links (5 concise single-line links) */}
-          <nav className="hidden items-center gap-6 text-sm font-medium text-white/85 lg:flex">
+          {/* Zone 2: Primary navigation links */}
+          <nav className="hidden items-center gap-5 text-sm font-medium text-white/85 lg:flex">
             <a href="#about" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
               {t('navAbout')}
             </a>
@@ -271,6 +271,12 @@ export function HomePage() {
             <a href="#programs" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
               {t('navPrograms')}
             </a>
+            <Link to="/quran" className="shrink-0 whitespace-nowrap text-gold transition-colors hover:text-white hover:underline underline-offset-4">
+              {t('navQuran')}
+            </Link>
+            <Link to="/nooraniya" className="shrink-0 whitespace-nowrap text-gold/90 transition-colors hover:text-white hover:underline underline-offset-4">
+              {t('navNooraniya')}
+            </Link>
             <Link to="/kitab" className="shrink-0 whitespace-nowrap transition-colors hover:text-white hover:underline underline-offset-4">
               {t('navKitab')}
             </Link>
@@ -315,6 +321,12 @@ export function HomePage() {
               <a href="#programs" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
                 {t('navPrograms')}
               </a>
+              <Link to="/quran" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 text-gold hover:bg-white/10">
+                {t('navQuran')}
+              </Link>
+              <Link to="/nooraniya" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 text-gold hover:bg-white/10">
+                {t('navNooraniya')}
+              </Link>
               <Link to="/kitab" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
                 {t('navKitab')}
               </Link>
@@ -347,6 +359,20 @@ export function HomePage() {
                 {t('heroRegisterNow')}
                 <ArrowRight className="size-4 rtl:rotate-180" />
               </a>
+              <Link
+                to="/quran"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-gold/50 bg-white/15 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/25"
+              >
+                <Headphones className="size-4 text-gold" />
+                {t('navQuran')}
+              </Link>
+              <Link
+                to="/nooraniya"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-gold/50 bg-white/15 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/25"
+              >
+                <Sparkles className="size-4 text-gold" />
+                {t('navNooraniya')}
+              </Link>
               <Link
                 to="/kitab"
                 className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/20"
@@ -571,6 +597,58 @@ export function HomePage() {
                 </Link>
               </div>
             </article>
+          </div>
+
+          {/* Interactive Quran for All Spotlight Banner */}
+          <div className="rounded-3xl border border-gold/50 bg-hero p-6 text-primary-foreground shadow-lift md:p-8">
+            <div className="grid items-center gap-6 lg:grid-cols-[1.25fr_0.75fr]">
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-gold">
+                  {t('quranSpotlightEyebrow')}
+                </p>
+                <h3 className="mt-1.5 font-display text-2xl font-semibold sm:text-3xl [text-wrap:balance]">
+                  {t('quranSpotlightTitle')}
+                </h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-white/85">
+                  {t('quranSpotlightSub')}
+                </p>
+                <div className="mt-5 flex flex-wrap items-center gap-3">
+                  <Link
+                    to="/quran"
+                    className="inline-flex h-11 items-center gap-2 rounded-xl bg-gold px-5 text-sm font-semibold text-gold-foreground shadow-soft transition-opacity hover:opacity-95"
+                  >
+                    <BookOpen className="size-4" />
+                    {t('openQuranStudioCta')}
+                    <ArrowRight className="size-4 rtl:rotate-180" />
+                  </Link>
+                  <Link
+                    to="/nooraniya"
+                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-gold/70 bg-white/15 px-5 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-white/25"
+                  >
+                    <Sparkles className="size-4 text-gold" />
+                    {t('openNooraniyaStudioCta')}
+                    <ArrowRight className="size-4 rtl:rotate-180" />
+                  </Link>
+                </div>
+              </div>
+              <div className="space-y-3 rounded-2xl border border-white/20 bg-[#FCF7EB] p-5 text-[#1A2E28] shadow-soft">
+                <p dir="rtl" className="text-center font-arabic text-2xl leading-loose">
+                  بِسْمِ <span className="text-slate-400">ٱ</span>للَّهِ <span className="text-slate-400">ٱل</span>رَّحْمَ<span className="text-amber-700">ـٰ</span>نِ <span className="text-slate-400">ٱل</span>رَّح<span className="text-orange-600">ِي</span>مِ
+                </p>
+                <p dir="rtl" className="border-t border-amber-700/15 pt-2 text-center font-arabic text-xl font-bold">
+                  <span className="text-emerald-700">بَ</span>{' '}
+                  <span className="text-amber-700">بِ</span>{' '}
+                  <span className="text-orange-600">بُ</span> ·{' '}
+                  <span className="text-red-700">ضَ</span>{' '}
+                  <span className="text-sky-600">قْ</span>{' '}
+                  <span className="text-violet-700">بَّ</span>{' '}
+                  <span className="text-emerald-700">مَّ</span>
+                </p>
+                <p className="border-t border-amber-700/20 pt-2 text-center text-xs font-medium text-emerald-900">
+                  604 Mushaf Pages & 17 Nooraniya Lessons · Voice Corrector + 7x+ Audio Repeat
+                </p>
+              </div>
+            </div>
           </div>
         </section>
 

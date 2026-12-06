@@ -35,6 +35,8 @@ const TAB_PATH: Record<NavTab, string> = {
   studyQuiz: 'study/quiz',
   studyAdmin: 'study/manage',
   studyCertificate: 'study/certificate',
+  quranStudy: 'quran',
+  nooraniyaStudy: 'nooraniya',
 };
 
 interface StudentDashSchedule extends StudentMeetingAssignment {

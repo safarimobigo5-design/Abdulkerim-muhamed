@@ -22,6 +22,7 @@ import {
   LogOut,
   Menu,
   NotebookPen,
+  Palette,
   Radio,
   ShieldCheck,
   Sparkles,
@@ -82,6 +83,8 @@ const NAV_CONFIG: Record<NavTab, { segment: string; icon: LucideIcon; label: str
   studyQuiz: { segment: 'study/quiz', icon: HelpCircle, label: 'studyQuiz' },
   studyAdmin: { segment: 'study/manage', icon: Award, label: 'studyAdmin' },
   studyCertificate: { segment: 'study/certificate', icon: Award, label: 'viewCertificate' },
+  quranStudy: { segment: 'quran', icon: BookOpen, label: 'quranStudy' },
+  nooraniyaStudy: { segment: 'nooraniya', icon: Palette, label: 'nooraniyaStudy' },
 };
 
 interface DueMeetingInfo extends StudentMeetingAssignment {

@@ -35,7 +35,9 @@ export type NavTab =
   | 'studyAudio'
   | 'studyQuiz'
   | 'studyAdmin'
-  | 'studyCertificate';
+  | 'studyCertificate'
+  | 'quranStudy'
+  | 'nooraniyaStudy';
 
 export interface AccountRecord {
   id: string;
@@ -664,5 +666,86 @@ export interface PublicSiteBundle {
     updated_at: string;
   };
 }
+
+export interface QuranReciter {
+  id: string;
+  name_en: string;
+  name_am: string;
+  name_ar: string;
+  style: string;
+  bitrate: 64 | 128;
+}
+
+export interface QuranBookmark {
+  learner_key: string;
+  student_name?: string;
+  surah_number: number;
+  surah_name_ar: string;
+  surah_name_en: string;
+  ayah_number: number;
+  page_number: number;
+  reciter_id: string;
+  repeat_count: number;
+  note?: string;
+  updated_at: string;
+}
+
+export interface QuranStudentSchedule {
+  id: string;
+  student_id?: string | null;
+  full_name: string;
+  phone?: string;
+  times: [string, string, string]; // 3 daily study times HH:mm
+  enabled: boolean;
+  last_called_slots?: Record<string, string>; // key -> YYYY-MM-DD
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuranAyahItem {
+  number: number; // global 1..6236
+  numberInSurah: number;
+  surahNumber: number;
+  surahNameAr: string;
+  surahNameEn: string;
+  surahRevelationType: string;
+  juz: number;
+  hizbQuarter: number;
+  page: number;
+  textTajweed: string;
+  textClean: string;
+  textAm: string;
+  textEn: string;
+}
+
+export interface QuranPagePayload {
+  page: number;
+  juz: number;
+  surahs: Array<{
+    number: number;
+    nameAr: string;
+    nameEn: string;
+    englishNameTranslation: string;
+    revelationType: string;
+    numberOfAyahs: number;
+  }>;
+  ayahs: QuranAyahItem[];
+}
+
+export interface QuranSurahMeta {
+  number: number;
+  nameAr: string;
+  nameEn: string;
+  englishNameTranslation: string;
+  numberOfAyahs: number;
+  revelationType: string;
+  startPage: number;
+}
+
+export interface QuranMetaPayload {
+  surahs: QuranSurahMeta[];
+  juzPages: number[]; // length 30, index 0 = Juz 1 startPage
+}
+
 
 

@@ -30,6 +30,8 @@ import type {
   PayrollRun,
   PayrollSettings,
   PublicUser,
+  QuranBookmark,
+  QuranStudentSchedule,
   Role,
   SalaryRecord,
   StaffAttendanceRecord,
@@ -90,6 +92,8 @@ export interface DatabaseState {
   centerMedia: CenterMediaItem[];
   centerComments: CenterComment[];
   adminFooterLocked?: boolean;
+  quranBookmarks: Record<string, QuranBookmark>;
+  quranStudySchedules: QuranStudentSchedule[];
 }
 
 const ROOT_DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
@@ -1386,6 +1390,8 @@ function createSeedState(): DatabaseState {
       },
     ],
     adminFooterLocked: false,
+    quranBookmarks: {},
+    quranStudySchedules: [],
   };
 }
 
@@ -1451,6 +1457,29 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.centerMedia) db.centerMedia = seed.centerMedia;
   if (!db.centerComments) db.centerComments = seed.centerComments;
   if (db.adminFooterLocked === undefined) db.adminFooterLocked = false;
+  if (!db.quranBookmarks) db.quranBookmarks = {};
+  if (!db.quranStudySchedules) db.quranStudySchedules = [];
+  for (const st of db.students ?? []) {
+    if (st.status === 'left' || st.status === 'cancelled') continue;
+    const exists = db.quranStudySchedules.some((s) => s.student_id === st.id);
+    if (!exists && st.full_name.trim()) {
+      const startSlot = st.preferred_start_time && /^\d{2}:\d{2}$/.test(st.preferred_start_time)
+        ? st.preferred_start_time
+        : '06:30';
+      const nowIso = new Date().toISOString();
+      db.quranStudySchedules.push({
+        id: `qsch-${st.id}`,
+        student_id: st.id,
+        full_name: st.full_name.trim(),
+        phone: st.phone || '',
+        times: [startSlot, '16:00', '20:00'],
+        enabled: true,
+        last_called_slots: {},
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+    }
+  }
   if (!db.liveStream) {
     db.liveStream = seed.liveStream;
   } else {
