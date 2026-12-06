@@ -335,8 +335,7 @@ export function DashboardPage() {
           </Card>
         )}
 
-      {role !== 'admin' &&
-        role !== 'owner' &&
+      {!perms.manageLiveStream(role) &&
         data.liveStream?.is_live &&
         (Boolean(data.liveHostActive) || Boolean(data.liveStream.embed_url)) && (
           <div className="mt-6">
@@ -344,9 +343,7 @@ export function DashboardPage() {
           </div>
         )}
 
-      {data.liveStream &&
-        (role === 'admin' ||
-          role === 'owner') && (
+      {data.liveStream && perms.manageLiveStream(role) && (
           <Card className="mt-6 border-rose-500/35 bg-rose-500/5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
@@ -387,11 +384,11 @@ export function DashboardPage() {
                   className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-rose-700"
                 >
                   <Radio className="size-4" />
-                  {!data.liveHostActive && !data.liveStream.embed_url && (role === 'admin' || role === 'owner')
+                  {!data.liveHostActive && !data.liveStream.embed_url && perms.manageLiveStream(role)
                     ? t('openLiveStudioToBroadcast')
                     : t('watchOnPlatform')}
                 </Link>
-                {(role === 'admin' || role === 'owner') && data.liveStream.url && (
+                {perms.manageLiveStream(role) && data.liveStream.url && (
                   <a
                     href={data.liveStream.url}
                     target="_blank"

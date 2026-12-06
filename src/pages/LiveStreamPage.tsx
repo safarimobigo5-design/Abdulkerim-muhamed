@@ -353,7 +353,7 @@ function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null
 }
 
 function isManagerRole(role: Role): boolean {
-  return role === 'owner' || role === 'admin';
+  return role === 'owner' || role === 'admin' || role === 'media_officer';
 }
 
 function resolveEmbedPlayer(

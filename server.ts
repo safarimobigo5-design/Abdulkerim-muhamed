@@ -405,12 +405,12 @@ function isValidMeetingUrl(raw: string): boolean {
   }
 }
 
-function isLiveStreamManager(role: Role): boolean {
-  return role === 'admin' || role === 'owner';
+function isLiveStreamManager(role?: Role | null): boolean {
+  return role === 'admin' || role === 'owner' || role === 'media_officer';
 }
 
-function hasActiveAdminOrOwnerSession(db: ReturnType<typeof loadDb>): boolean {
-  return Object.values(db.sessions).some((s) => s.role === 'admin' || s.role === 'owner');
+function hasActiveLiveManagerSession(db: ReturnType<typeof loadDb>): boolean {
+  return Object.values(db.sessions).some((s) => isLiveStreamManager(s.role));
 }
 
 function sanitizeLiveStreamForRole(db: ReturnType<typeof loadDb>, role: Role) {
@@ -1681,7 +1681,7 @@ async function startServer() {
     if (token) {
       const db = loadDb();
       delete db.sessions[token];
-      if (!hasActiveAdminOrOwnerSession(db)) {
+      if (!hasActiveLiveManagerSession(db)) {
         db.liveStream.is_live = false;
         db.liveStream.updated_at = new Date().toISOString();
         stopNativeBroadcast();
@@ -5127,7 +5127,7 @@ async function startServer() {
     const role = req.activeRole!;
     const user = req.authUser!;
     if (!isLiveStreamManager(role)) {
-      res.status(403).json({ error: 'Only Admin or Owner can control the live stream' });
+      res.status(403).json({ error: 'Only Admin, Owner, or Media Officer can control the live stream' });
       return;
     }
     const { url, embed_url, title_en, title_am, is_live } = req.body as {
@@ -5217,7 +5217,7 @@ async function startServer() {
     const role = req.activeRole!;
     const user = req.authUser!;
     if (!isLiveStreamManager(role)) {
-      res.status(403).json({ error: 'Only Admin or Owner can broadcast live' });
+      res.status(403).json({ error: 'Only Admin, Owner, or Media Officer can broadcast live' });
       return;
     }
     const { active, mode, quality, hostMicMuted, hostPubKey, sessionReset } = req.body as {
@@ -7826,6 +7826,10 @@ self.addEventListener('activate', (event) => {
       }) || fallbackOrigin
     );
   };
+
+  app.get('/google044796282cbef3bf.html', (_req, res) => {
+    res.type('text/html; charset=utf-8').send('google-site-verification: google044796282cbef3bf.html');
+  });
 
   app.get('/robots.txt', (req, res) => {
     const origin = resolveSeoOrigin(req);

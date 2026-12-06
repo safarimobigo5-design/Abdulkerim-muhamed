@@ -156,6 +156,7 @@ export const perms = {
   issueStudentLoginLink: allow('owner', 'admin', 'finance', 'supervisor'),
   issueUserLoginLink: allow('owner', 'admin'),
   manageWebsiteContent: allow('owner', 'admin', 'media_officer', 'operator'),
+  manageLiveStream: allow('owner', 'admin', 'media_officer'),
 };
 
 export function submissionTarget(role: Role): Role | null {

@@ -52,7 +52,7 @@ import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { StudyAudioProvider } from '../lib/studyAudio.tsx';
 import { StudyProvider } from '../lib/studyProgress.tsx';
-import { ROLE_TABS, isValidRole } from '../shared/roles.ts';
+import { ROLE_TABS, isValidRole, perms } from '../shared/roles.ts';
 import type { NavTab, Role, StudentMeetingAssignment } from '../shared/types.ts';
 
 const NAV_CONFIG: Record<NavTab, { segment: string; icon: LucideIcon; label: string }> = {
@@ -350,13 +350,11 @@ function ShellInner({ role }: { role: Role }) {
         <div className="mx-auto max-w-6xl">
           {data.liveStream?.is_live &&
             !location.pathname.endsWith('/live') &&
-            (role === 'admin' ||
-              role === 'owner' ||
+            (perms.manageLiveStream(role) ||
               (location.pathname !== `/app/${role}` && location.pathname !== `/app/${role}/`)) &&
             (Boolean(data.liveHostActive) ||
               Boolean(data.liveStream.embed_url) ||
-              role === 'admin' ||
-              role === 'owner') && (
+              perms.manageLiveStream(role)) && (
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-3.5 shadow-soft">
                 <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                   <span
@@ -381,11 +379,11 @@ function ShellInner({ role }: { role: Role }) {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
                   >
                     <Radio className="size-3.5" />
-                    {!data.liveHostActive && !data.liveStream.embed_url && (role === 'admin' || role === 'owner')
+                    {!data.liveHostActive && !data.liveStream.embed_url && perms.manageLiveStream(role)
                       ? t('openLiveStudioToBroadcast')
                       : t('watchOnPlatform')}
                   </Link>
-                  {(role === 'admin' || role === 'owner') && data.liveStream.url && (
+                  {perms.manageLiveStream(role) && data.liveStream.url && (
                     <a
                       href={data.liveStream.url}
                       target="_blank"

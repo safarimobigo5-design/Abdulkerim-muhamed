@@ -77,7 +77,7 @@ export function MeetingsPage() {
 
   const activeRole = isValidRole(role) ? role : 'student';
   const canManage = perms.manageUstazSlots(activeRole);
-  const canEditLiveStream = activeRole === 'owner' || activeRole === 'admin';
+  const canEditLiveStream = perms.manageLiveStream(activeRole);
   const isStaffManager = canManage && activeRole !== 'ustaz';
 
   const [schedule, setSchedule] = useState<ScheduleResponse | null>(null);
