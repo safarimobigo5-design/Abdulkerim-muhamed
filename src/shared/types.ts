@@ -585,6 +585,8 @@ export interface CenterProfile {
   about_en: string;
   about_am: string;
   phone: string;
+  whatsapp?: string;
+  imo?: string;
   email: string;
   address_en: string;
   address_am: string;

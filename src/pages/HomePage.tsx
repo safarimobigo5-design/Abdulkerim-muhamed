@@ -12,6 +12,7 @@ import {
   Mail,
   MapPin,
   Menu,
+  MessageCircle,
   MessageSquare,
   Phone,
   Play,
@@ -20,6 +21,7 @@ import {
   Send,
   Sparkles,
   Star,
+  Video,
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -140,6 +142,15 @@ export function HomePage() {
   const contactPhoneHref = contactPhoneDisplay.startsWith('0')
     ? `tel:+251${contactPhoneDisplay.slice(1).replace(/\s+/g, '')}`
     : `tel:${contactPhoneDisplay.replace(/\s+/g, '')}`;
+  const contactWhatsappDisplay = (profile?.whatsapp ?? '').trim() || '0971307280';
+  const contactWhatsappDigits = contactWhatsappDisplay.replace(/\D+/g, '');
+  const contactWhatsappHref = contactWhatsappDigits.startsWith('0')
+    ? `https://wa.me/251${contactWhatsappDigits.slice(1)}`
+    : `https://wa.me/${contactWhatsappDigits || '251971307280'}`;
+  const contactImoDisplay = (profile?.imo ?? '').trim() || '0971307280';
+  const contactImoHref = contactImoDisplay.startsWith('0')
+    ? `tel:+251${contactImoDisplay.slice(1).replace(/\s+/g, '')}`
+    : `tel:${contactImoDisplay.replace(/\s+/g, '')}`;
   const contactEmail =
     !profile?.email || profile.email === 'info@alfewzacademy.et'
       ? 'abuanes0935@gmail.com'
@@ -1127,7 +1138,7 @@ export function HomePage() {
             </p>
           </div>
 
-          <div className="grid gap-5 md:grid-cols-3">
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <a
               href={contactPhoneHref}
               className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
@@ -1144,6 +1155,46 @@ export function HomePage() {
               <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
                 <Phone className="size-3.5" />
                 {t('contactCallNow')}
+              </p>
+            </a>
+
+            <a
+              href={contactWhatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-emerald-500/50"
+            >
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{t('contactWhatsappLabel')}</p>
+                <p
+                  dir="ltr"
+                  className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-emerald-700"
+                >
+                  {contactWhatsappDisplay}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                <MessageCircle className="size-3.5" />
+                {t('contactWhatsappNow')}
+              </p>
+            </a>
+
+            <a
+              href={contactImoHref}
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
+            >
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{t('contactImoLabel')}</p>
+                <p
+                  dir="ltr"
+                  className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-primary"
+                >
+                  {contactImoDisplay}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <Video className="size-3.5" />
+                {t('contactImoNow')}
               </p>
             </a>
 
@@ -1214,6 +1265,30 @@ export function HomePage() {
                 className="font-mono font-medium text-foreground hover:text-primary hover:underline"
               >
                 {contactPhoneDisplay}
+              </a>
+            </p>
+            <p className="flex items-center gap-2">
+              <MessageCircle className="size-3.5 shrink-0 text-emerald-700" />
+              <span>{t('contactWhatsappLabel')}:</span>
+              <a
+                href={contactWhatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                dir="ltr"
+                className="font-mono font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {contactWhatsappDisplay}
+              </a>
+            </p>
+            <p className="flex items-center gap-2">
+              <Video className="size-3.5 shrink-0 text-primary" />
+              <span>{t('contactImoLabel')}:</span>
+              <a
+                href={contactImoHref}
+                dir="ltr"
+                className="font-mono font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {contactImoDisplay}
               </a>
             </p>
             <p className="flex items-center gap-2">

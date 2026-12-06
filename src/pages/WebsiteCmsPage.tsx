@@ -1008,6 +1008,22 @@ POST ${origin}/api/public/comments`;
                       onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
                     />
                   </Field>
+                  <Field label={t('contactWhatsappLabel')}>
+                    <Input
+                      value={profile.whatsapp ?? ''}
+                      onChange={(e) => setProfile({ ...profile, whatsapp: e.target.value })}
+                      placeholder="0971307280"
+                    />
+                  </Field>
+                  <Field label={t('contactImoLabel')}>
+                    <Input
+                      value={profile.imo ?? ''}
+                      onChange={(e) => setProfile({ ...profile, imo: e.target.value })}
+                      placeholder="0971307280"
+                    />
+                  </Field>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
                   <Field label={t('email')}>
                     <Input
                       type="email"

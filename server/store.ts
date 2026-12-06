@@ -1217,6 +1217,8 @@ function createSeedState(): DatabaseState {
       about_am:
         'አል-ፈላህ ማዕከል በኢትዮጵያና በውጭ አገር ለሚገኙ ተማሪዎች በቀጥታ የኡስታዝ ክትትል፣ በተደራጀ የተጅዊድ እና የፊቅህ ስርዓተ-ትምህርት እንዲሁም በሳምንታዊ የተቆጣጣሪ ድጋፍ ጥራት ያለው የዲን ትምህርት ይሰጣል።',
       phone: '0971307180',
+      whatsapp: '0971307280',
+      imo: '0971307280',
       email: 'abuanes0935@gmail.com',
       address_en: 'Addis Ababa, Ethiopia · Online Worldwide',
       address_am: 'አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ',
@@ -1413,6 +1415,12 @@ function ensureStudyCollections(db: DatabaseState): void {
     }
     if (!db.centerProfile.phone || db.centerProfile.phone === '+251 911 200 101') {
       db.centerProfile.phone = '0971307180';
+    }
+    if (!db.centerProfile.whatsapp) {
+      db.centerProfile.whatsapp = '0971307280';
+    }
+    if (!db.centerProfile.imo) {
+      db.centerProfile.imo = '0971307280';
     }
     if (!db.centerProfile.email || db.centerProfile.email === 'info@alfewzacademy.et') {
       db.centerProfile.email = 'abuanes0935@gmail.com';

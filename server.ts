@@ -6864,6 +6864,8 @@ async function startServer() {
       about_en: String(body.about_en ?? db.centerProfile.about_en).trim().slice(0, 2500),
       about_am: String(body.about_am ?? db.centerProfile.about_am).trim().slice(0, 2500),
       phone: String(body.phone ?? db.centerProfile.phone).trim().slice(0, 60),
+      whatsapp: String(body.whatsapp ?? db.centerProfile.whatsapp ?? '0971307280').trim().slice(0, 60),
+      imo: String(body.imo ?? db.centerProfile.imo ?? '0971307280').trim().slice(0, 60),
       email: String(body.email ?? db.centerProfile.email).trim().slice(0, 120),
       address_en: String(body.address_en ?? db.centerProfile.address_en).trim().slice(0, 200),
       address_am: String(body.address_am ?? db.centerProfile.address_am).trim().slice(0, 200),
