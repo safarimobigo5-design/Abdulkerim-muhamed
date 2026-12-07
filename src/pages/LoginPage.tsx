@@ -8,7 +8,7 @@ import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
-import { EXCLUSIVE_ADMIN_EMAIL, ROLES, isAdminOrOwnerRole, isValidRole } from '../shared/roles.ts';
+import { ROLES, isAdminOrOwnerRole, isValidRole } from '../shared/roles.ts';
 import type { PublicUser, Role, StudentMeetingAssignment } from '../shared/types.ts';
 
 export function LoginPage() {
@@ -41,7 +41,6 @@ export function LoginPage() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [suggestedRoles, setSuggestedRoles] = useState<Role[]>([]);
-  const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [demoAccounts, setDemoAccounts] = useState<Partial<Record<Role, { email: string; full_name: string }>>>({});
   const attemptedLinkRef = useRef<string | null>(null);
   const redirectCompletedRef = useRef(false);
@@ -231,9 +230,6 @@ export function LoginPage() {
     } else if (code.includes('auth/unauthorized-domain')) {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       setUnauthorizedDomain(host || null);
-      if (isAdminOrOwnerRole(activeRole) && !email.trim()) {
-        setEmail(EXCLUSIVE_ADMIN_EMAIL);
-      }
       window.setTimeout(() => {
         (document.getElementById('login-password-input') as HTMLInputElement | null)?.focus();
       }, 60);
@@ -255,16 +251,6 @@ export function LoginPage() {
     setSuggestedRoles([]);
     setBusy(true);
     try {
-      if (mode === 'forgot') {
-        await apiFetch('/api/auth/reset-password', {
-          method: 'POST',
-          body: JSON.stringify({ email: email.trim() }),
-        });
-        toast.success(t('resetSent'));
-        setMode('login');
-        return;
-      }
-
       const { localTime, localDate } = getClientLocalClock();
       const res = await apiFetch<{
         token: string;
@@ -488,73 +474,65 @@ export function LoginPage() {
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={
                         isAdminOrOwnerRole(activeRole)
-                          ? EXCLUSIVE_ADMIN_EMAIL
+                          ? t('adminEmailPlaceholder')
                           : 'name@alhudagateway.et'
                       }
                     />
                   </Field>
 
-                  {mode === 'login' && (
-                    <Field label={t('password')}>
-                      <div className="relative">
-                        <Input
-                          id="login-password-input"
-                          type={showPassword ? 'text' : 'password'}
-                          required
-                          autoComplete="current-password"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="••••••••"
-                          className="pe-10"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label="Toggle password visibility"
-                          className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
-                        >
-                          {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                        </button>
-                      </div>
-                    </Field>
-                  )}
+                  <Field label={t('password')}>
+                    <div className="relative">
+                      <Input
+                        id="login-password-input"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="pe-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label="Toggle password visibility"
+                        className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                      >
+                        {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </button>
+                    </div>
+                  </Field>
 
                   <Button type="submit" className="w-full" disabled={busy}>
-                    {mode === 'forgot'
-                      ? t('sendReset')
-                      : busy
-                      ? t('signingIn')
-                      : t('signIn')}
+                    {busy ? t('signingIn') : t('signIn')}
                   </Button>
                 </form>
 
-                {mode === 'login' && (
-                  <div className="mt-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full"
-                      disabled={busy}
-                      onClick={handleGoogleSignIn}
-                    >
-                      {t('signInGoogle')}
-                    </Button>
-                  </div>
-                )}
+                <div className="mt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={busy}
+                    onClick={handleGoogleSignIn}
+                  >
+                    {t('signInGoogle')}
+                  </Button>
+                </div>
 
-                {mode === 'login' && isAdminOrOwnerRole(activeRole) && (
+                {isAdminOrOwnerRole(activeRole) && (
                   <div className="mt-4 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs font-medium text-foreground">
                     {t('adminOnlyEmailNote')}
                   </div>
                 )}
 
-                {mode === 'login' && activeRole === 'student' && (
+                {activeRole === 'student' && (
                   <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
                     {t('adminIssuedAccountNote')}
                   </div>
                 )}
 
-                {mode === 'login' && activeRole !== 'student' && demo && (
+                {activeRole !== 'student' && demo && (
                   <div className="mt-4 rounded-xl border border-border bg-muted/50 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-muted-foreground">
@@ -576,14 +554,16 @@ export function LoginPage() {
                 )}
 
                 <div className="mt-5 flex items-center justify-between text-xs text-muted-foreground">
-                  <button
-                    type="button"
-                    onClick={() => setMode(mode === 'login' ? 'forgot' : 'login')}
+                  <Link
+                    to={`/reset-password?role=${activeRole}`}
                     className="underline-offset-4 hover:text-foreground hover:underline"
                   >
-                    {mode === 'login' ? t('forgot') : t('back')}
-                  </button>
-                  <Link to="/reset-password" className="underline-offset-4 hover:text-foreground hover:underline">
+                    {t('forgot')}
+                  </Link>
+                  <Link
+                    to={`/reset-password?role=${activeRole}`}
+                    className="underline-offset-4 hover:text-foreground hover:underline"
+                  >
                     {t('newPassword')}
                   </Link>
                 </div>

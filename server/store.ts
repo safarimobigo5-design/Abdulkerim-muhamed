@@ -1,11 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  EXCLUSIVE_ADMIN_EMAIL,
-  isAdminOrOwnerRole,
-  isExclusiveAdminEmail,
-} from '../src/shared/roles.ts';
+import { EXCLUSIVE_ADMIN_EMAIL, isExclusiveAdminEmail } from './adminConfig.ts';
+import { isAdminOrOwnerRole } from '../src/shared/roles.ts';
 import type {
   AccountRecord,
   ActivityLog,
@@ -1223,7 +1220,7 @@ function createSeedState(): DatabaseState {
       phone: '0971307180',
       whatsapp: '0971307280',
       imo: '0971307280',
-      email: 'abuanes0935@gmail.com',
+      email: 'info@alfalahcenter.et',
       address_en: 'Addis Ababa, Ethiopia · Online Worldwide',
       address_am: 'አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ',
       website_url: 'https://t.me/alfelahacadamy',
@@ -1428,8 +1425,12 @@ function ensureStudyCollections(db: DatabaseState): void {
     if (!db.centerProfile.imo) {
       db.centerProfile.imo = '0971307280';
     }
-    if (!db.centerProfile.email || db.centerProfile.email === 'info@alfewzacademy.et') {
-      db.centerProfile.email = 'abuanes0935@gmail.com';
+    if (
+      !db.centerProfile.email ||
+      db.centerProfile.email === 'info@alfewzacademy.et' ||
+      isExclusiveAdminEmail(db.centerProfile.email)
+    ) {
+      db.centerProfile.email = 'info@alfalahcenter.et';
     }
     if (
       !db.centerProfile.telegram_url ||
@@ -1456,7 +1457,7 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.blogPosts) db.blogPosts = seed.blogPosts;
   if (!db.centerMedia) db.centerMedia = seed.centerMedia;
   if (!db.centerComments) db.centerComments = seed.centerComments;
-  if (db.adminFooterLocked === undefined) db.adminFooterLocked = false;
+  db.adminFooterLocked = false;
   if (!db.quranBookmarks) db.quranBookmarks = {};
   if (!db.quranStudySchedules) db.quranStudySchedules = [];
   for (const st of db.students ?? []) {

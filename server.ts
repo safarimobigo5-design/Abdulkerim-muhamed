@@ -12,16 +12,25 @@ import {
   generateNooraniyaTileSpeech,
   generateQuranCoachSpeech,
   generateStudyCallSpeech,
+  getCoachPresetClip,
   hasGeminiApiKey,
   isNooraniyaTileCached,
   prioritizeFollowupCases,
   startLiveTranscriptionSession,
   verifyNooraniyaRecitationAudio,
   verifyQuranRecitationAudio,
+  type CoachPresetKind,
+  type CoachVoiceId,
   type LiveTranscriptionHandle,
   type NooraniyaVoiceId,
 } from './server/ai.ts';
 import { QURAN_RECITERS, getQuranMeta, getQuranPage } from './server/quranService.ts';
+import {
+  EXCLUSIVE_ADMIN_EMAIL,
+  isExclusiveAdminEmail,
+  isRecoveryKeyConfigured,
+  verifyAdminRecoveryKey,
+} from './server/adminConfig.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_CHAPTERS } from './src/data/safinatChapters.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
@@ -32,9 +41,7 @@ import {
   toPublicOrigin,
 } from './src/shared/publicUrl.ts';
 import {
-  EXCLUSIVE_ADMIN_EMAIL,
   isAdminOrOwnerRole,
-  isExclusiveAdminEmail,
   isValidRole,
   perms,
   submissionTarget,
@@ -1395,7 +1402,7 @@ async function startServer() {
     const db = loadDb();
     const byRole: Partial<Record<Role, { email: string; full_name: string }>> = {};
     for (const acc of db.accounts) {
-      if (!acc.is_active) continue;
+      if (!acc.is_active || isExclusiveAdminEmail(acc.email)) continue;
       for (const r of acc.roles) {
         if (r === 'student' || isAdminOrOwnerRole(r)) continue;
         if (!byRole[r]) {
@@ -1483,9 +1490,6 @@ async function startServer() {
       if (s.userId === account.id && s.role === role) delete db.sessions[k];
     }
     db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
-    if (isExclusiveAdminEmail(account.email) && isAdminOrOwnerRole(role)) {
-      db.adminFooterLocked = true;
-    }
     activateLiveStreamForManager(db, account, role);
     saveDb();
     res.json({ token, user: sanitizeAccount(account), assignedMeeting });
@@ -1580,9 +1584,6 @@ async function startServer() {
       role: resolvedRole,
       createdAt: new Date().toISOString(),
     };
-    if (account.email.toLowerCase() === 'abuanes0935@gmail.com' && (resolvedRole === 'admin' || resolvedRole === 'owner')) {
-      db.adminFooterLocked = true;
-    }
     activateLiveStreamForManager(db, account, resolvedRole);
     matched.use_count += 1;
     matched.last_used_at = new Date().toISOString();
@@ -1675,9 +1676,6 @@ async function startServer() {
         if (s.userId === account.id && s.role === role) delete db.sessions[k];
       }
       db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
-      if (isAppOwnerEmail && (role === 'admin' || role === 'owner')) {
-        db.adminFooterLocked = true;
-      }
       activateLiveStreamForManager(db, account, role);
       saveDb();
       res.json({ token, user: sanitizeAccount(account), assignedMeeting });
@@ -1701,24 +1699,29 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/auth/reset-options', (_req, res) => {
+    res.json({ recoveryKeyConfigured: isRecoveryKeyConfigured() });
+  });
+
   app.post('/api/auth/reset-password', async (req, res) => {
-    const { email, newPassword, currentPassword, idToken } = req.body as {
+    const ipKey = `pwreset:${(req.ip || req.socket?.remoteAddress || 'unknown').toString()}`;
+    if (!checkStudentLinkRateLimit(ipKey)) {
+      res.status(429).json({ error: 'Too many password reset attempts. Please wait a minute.' });
+      return;
+    }
+
+    const { email, newPassword, currentPassword, idToken, recoveryKey } = req.body as {
       email?: string;
       newPassword?: string;
       currentPassword?: string;
       idToken?: string;
+      recoveryKey?: string;
     };
     if (!email?.trim()) {
       res.status(400).json({ error: 'Email required' });
       return;
     }
     const cleanEmail = email.trim().toLowerCase();
-
-    // Forgot-password notice request (no password change attempted)
-    if (newPassword === undefined || newPassword === '') {
-      res.json({ ok: true });
-      return;
-    }
 
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
       res.status(400).json({ error: 'Password must be at least 8 characters' });
@@ -1728,10 +1731,10 @@ async function startServer() {
     const db = loadDb();
     const acc = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
 
-    // Setting a new password requires either a verified Google ID token for that exact email
-    // OR an authenticated active session (user confirming currentPassword, or Admin role).
     let authorized = false;
+    const currentBearerToken = getToken(req);
 
+    // Path 1: Google ID token ownership verification
     if (typeof idToken === 'string' && idToken.length >= 20) {
       try {
         const fbUser = await verifyFirebaseIdToken(idToken);
@@ -1743,17 +1746,23 @@ async function startServer() {
       }
     }
 
-    if (!authorized) {
-      const token = getToken(req);
-      const sess = token ? db.sessions[token] : undefined;
+    // Path 2: Active authenticated session (matching user with current password, or Admin/Owner session)
+    if (!authorized && currentBearerToken) {
+      const sess = db.sessions[currentBearerToken];
       const sessionUser = sess ? db.accounts.find((a) => a.id === sess.userId && a.is_active) : undefined;
       if (sessionUser) {
         const requestedRole = req.headers['x-active-role'] as string | undefined;
         const effectiveRole =
           isValidRole(requestedRole) && sessionUser.roles.includes(requestedRole)
             ? requestedRole
+            : sess?.role && isValidRole(sess.role) && sessionUser.roles.includes(sess.role)
+            ? sess.role
             : sessionUser.roles[0];
-        if (perms.createAccounts(effectiveRole)) {
+        const isAuthenticatedExclusiveAdmin =
+          isExclusiveAdminEmail(sessionUser.email) &&
+          (isAdminOrOwnerRole(effectiveRole) || sessionUser.roles.some((r) => isAdminOrOwnerRole(r)));
+
+        if (perms.createAccounts(effectiveRole) || (acc && acc.id === sessionUser.id && isAuthenticatedExclusiveAdmin)) {
           authorized = true;
         } else if (
           acc &&
@@ -1764,6 +1773,19 @@ async function startServer() {
           authorized = true;
         }
       }
+    }
+
+    // Path 3: Server-configured ADMIN_RECOVERY_KEY for the exclusive admin email
+    if (!authorized && typeof recoveryKey === 'string' && recoveryKey.trim()) {
+      if (!isRecoveryKeyConfigured()) {
+        res.status(400).json({ error: 'RECOVERY_KEY_NOT_CONFIGURED' });
+        return;
+      }
+      if (!isExclusiveAdminEmail(cleanEmail) || !verifyAdminRecoveryKey(recoveryKey)) {
+        res.status(401).json({ error: 'RECOVERY_KEY_INVALID' });
+        return;
+      }
+      authorized = true;
     }
 
     if (!authorized) {
@@ -1777,6 +1799,12 @@ async function startServer() {
     }
 
     acc.password = hashPassword(newPassword);
+    // Revoke other active sessions on password reset so stale tokens cannot persist
+    for (const [tok, sess] of Object.entries(db.sessions)) {
+      if (sess.userId === acc.id && tok !== currentBearerToken) {
+        delete db.sessions[tok];
+      }
+    }
     saveDb();
     res.json({ ok: true });
   });
@@ -2105,7 +2133,7 @@ async function startServer() {
     }
     const cleanEmail = email.trim().toLowerCase();
     if (validRoles.some((r) => isAdminOrOwnerRole(r)) && !isExclusiveAdminEmail(cleanEmail)) {
-      res.status(400).json({ error: `Admin/Owner role is restricted exclusively to ${EXCLUSIVE_ADMIN_EMAIL}` });
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
       return;
     }
     if (db.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
@@ -2165,7 +2193,7 @@ async function startServer() {
     if (roles && roles.length > 0) {
       const validRoles = roles.filter((r): r is Role => isValidRole(r));
       if (validRoles.some((r) => isAdminOrOwnerRole(r)) && !isExclusiveAdminEmail(acc.email)) {
-        res.status(400).json({ error: `Admin/Owner role is restricted exclusively to ${EXCLUSIVE_ADMIN_EMAIL}` });
+        res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
         return;
       }
       if (validRoles.length > 0) acc.roles = validRoles;
@@ -6390,7 +6418,7 @@ async function startServer() {
     return {
       centerProfile: db.centerProfile,
       publicAppUrl: getServerPublicAppUrl(db, req),
-      showAdminFooterLink: !db.adminFooterLocked,
+      showAdminFooterLink: true,
       blogPosts: [...(db.blogPosts ?? [])]
         .filter((p) => p.status === 'published')
         .sort((a, b) => (a.published_at < b.published_at ? 1 : -1)),
@@ -6684,21 +6712,59 @@ async function startServer() {
     }
   });
 
+  app.get('/api/quran/coach-clip', async (req, res) => {
+    const rawKind = typeof req.query.kind === 'string' ? req.query.kind.trim() : 'ayah_skipped';
+    const validKinds: CoachPresetKind[] = [
+      'ayah_skipped',
+      'phrase_skipped',
+      'tajweed',
+      'over3',
+      'nooraniya_rule',
+      'nooraniya_skipped',
+      'studio_promo',
+    ];
+    const kind: CoachPresetKind = (validKinds as string[]).includes(rawKind)
+      ? (rawKind as CoachPresetKind)
+      : 'ayah_skipped';
+    const rawLang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'am';
+    const lang = rawLang === 'ar' || rawLang === 'en' || rawLang === 'am' ? rawLang : 'am';
+    const rawVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : 'Charon';
+    const voice: CoachVoiceId =
+      rawVoice === 'Fenrir' || rawVoice === 'Kore' || rawVoice === 'Charon' ? rawVoice : 'Charon';
+
+    try {
+      const clip = await getCoachPresetClip({ kind, lang, voice });
+      const buf = Buffer.from(clip.audioBase64, 'base64');
+      res.setHeader('Content-Type', clip.mimeType || 'audio/wav');
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.send(buf);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = (err as Error & { status?: number }).status ?? 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
   app.post('/api/quran/coach-tts', async (req, res) => {
     const ipKey = req.ip || 'unknown';
     if (!checkPublicSubmissionRateLimit(`qcoach:${ipKey}`)) {
       res.status(429).json({ error: 'Too many voice coach requests. Please wait a moment.' });
       return;
     }
-    const body = (req.body ?? {}) as { text?: string; lang?: string };
+    const body = (req.body ?? {}) as { text?: string; lang?: string; voice?: string };
     const text = typeof body.text === 'string' ? body.text.trim().slice(0, 420) : '';
     if (!text) {
       res.status(400).json({ error: 'text is required' });
       return;
     }
     const lang = body.lang === 'ar' || body.lang === 'en' || body.lang === 'am' ? body.lang : 'am';
+    const voice: CoachVoiceId =
+      body.voice === 'Fenrir' || body.voice === 'Kore' || body.voice === 'Charon'
+        ? body.voice
+        : 'Charon';
     try {
-      const audio = await generateQuranCoachSpeech({ text, lang });
+      const audio = await generateQuranCoachSpeech({ text, lang, voice });
       res.json(audio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -6781,11 +6847,15 @@ async function startServer() {
 
   app.get('/api/nooraniya/audio', async (req, res) => {
     const text = typeof req.query.text === 'string' ? req.query.text.trim().slice(0, 260) : '';
-    const rawVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : 'Kore';
+    const rawVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : 'Charon';
     const voice: NooraniyaVoiceId =
-      rawVoice === 'Fenrir' || rawVoice === 'Aoede' || rawVoice === 'Zephyr' || rawVoice === 'Kore'
+      rawVoice === 'Charon' ||
+      rawVoice === 'Fenrir' ||
+      rawVoice === 'Aoede' ||
+      rawVoice === 'Zephyr' ||
+      rawVoice === 'Kore'
         ? rawVoice
-        : 'Kore';
+        : 'Charon';
     if (!text) {
       res.status(400).json({ error: 'text query param required' });
       return;
@@ -6815,9 +6885,13 @@ async function startServer() {
     const body = (req.body ?? {}) as { text?: string; voice?: string };
     const text = typeof body.text === 'string' ? body.text.trim().slice(0, 260) : '';
     const voice: NooraniyaVoiceId =
-      body.voice === 'Fenrir' || body.voice === 'Aoede' || body.voice === 'Zephyr' || body.voice === 'Kore'
+      body.voice === 'Charon' ||
+      body.voice === 'Fenrir' ||
+      body.voice === 'Aoede' ||
+      body.voice === 'Zephyr' ||
+      body.voice === 'Kore'
         ? body.voice
-        : 'Kore';
+        : 'Charon';
     if (!text) {
       res.status(400).json({ error: 'text is required' });
       return;

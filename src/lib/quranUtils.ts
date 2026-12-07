@@ -300,113 +300,430 @@ export function evaluateSpokenAgainstAyah(
 export interface SkippedAyahDetection {
   skipped: boolean;
   skippedAyahNumber: number | null;
+  skippedAyahNumbers: number[];
   jumpedToAyahNumber: number | null;
+  skippedPhrase: string | null;
+  currentAyahIndex: number;
+  currentAyahWordIndex: number;
+  currentAyahStartWordOffset: number;
+}
+
+function getOriginalWordsClean(textClean: string): string[] {
+  return textClean.trim().split(/\s+/).filter(Boolean);
 }
 
 /**
- * Detects in real time if the student skipped the active Ayah (jumped to another Ayah on the page
- * OR started reciting a completely different Ayah with 0 matching words).
+ * Sequential Quran recitation skip detector.
+ * Walks spoken Arabic words from `activeAyahIndex` forward across `pageAyahs`:
+ * 1) Catches starting on the wrong Ayah instead of `activeAyahIndex`.
+ * 2) Catches skipping ANY single Ayah (1 or more) after completing earlier Ayahs
+ *    (e.g. Ayah 1 -> Ayah 2 -> Ayah 5 immediately flags skipped [3, 4] -> jumped to 5).
+ * 3) Catches skipping a multi-word phrase (>= 2 words) inside an Ayah
+ *    (e.g. jumping from `أنعمت عليهم` straight to `ولا الضالين`, omitting `غير المغضوب عليهم`).
+ * 4) Catches reciting >= 3 unmatched words from a different Surah/page.
  */
 export function detectSkippedAyahInSpeech(
   activeAyahIndex: number,
   pageAyahs: Array<{ numberInSurah: number; textClean: string }>,
   spokenArabic: string
 ): SkippedAyahDetection {
+  const emptyResult: SkippedAyahDetection = {
+    skipped: false,
+    skippedAyahNumber: null,
+    skippedAyahNumbers: [],
+    jumpedToAyahNumber: null,
+    skippedPhrase: null,
+    currentAyahIndex: Math.max(0, activeAyahIndex),
+    currentAyahWordIndex: 0,
+    currentAyahStartWordOffset: 0,
+  };
+
   if (activeAyahIndex < 0 || activeAyahIndex >= pageAyahs.length) {
-    return { skipped: false, skippedAyahNumber: null, jumpedToAyahNumber: null };
+    return emptyResult;
   }
-  const activeAyah = pageAyahs[activeAyahIndex];
-  const activeWords = activeAyah.textClean
-    .split(/\s+/)
-    .map((w) => normalizeArabicQuran(w))
-    .filter(Boolean);
+
   const spokenWords = normalizeArabicQuran(spokenArabic)
     .split(/\s+/)
     .filter(Boolean);
-
-  if (spokenWords.length < 2 || activeWords.length === 0) {
-    return { skipped: false, skippedAyahNumber: null, jumpedToAyahNumber: null };
+  if (spokenWords.length < 2) {
+    return emptyResult;
   }
 
-  const activeEval = evaluateSpokenAgainstAyah(activeAyah.textClean, spokenArabic);
-  const activeProgressRatio = activeEval.matchedIndices.length / activeWords.length;
-  // If active Ayah is already nearly completed, don't flag normal continuation as skipping
-  if (activeEval.completedAyah || activeProgressRatio >= 0.72) {
-    return { skipped: false, skippedAyahNumber: null, jumpedToAyahNumber: null };
-  }
+  const ayahOrigWords = pageAyahs.map((a) => getOriginalWordsClean(a.textClean));
+  const ayahNormWords = ayahOrigWords.map((words) =>
+    words.map((w) => normalizeArabicQuran(w)).filter(Boolean)
+  );
 
-  // Check all other Ayahs on the page: forward Ayahs first, then earlier Ayahs
-  const candidates = [
-    ...pageAyahs.slice(activeAyahIndex + 1),
-    ...pageAyahs.slice(0, activeAyahIndex),
-  ];
-
-  // Focus on tail words not already accounted for as the opening of activeAyah
-  const tailStart = Math.min(activeEval.matchedIndices.length, Math.max(0, spokenWords.length - 2));
-  const tailSpoken = spokenWords.slice(tailStart);
-
-  for (const cand of candidates) {
-    const candWords = cand.textClean
-      .split(/\s+/)
-      .map((w) => normalizeArabicQuran(w))
-      .filter(Boolean);
-    if (candWords.length === 0) continue;
-
-    // Best ordered subsequence match starting from any position in candWords against spokenWords
-    let bestMatches = 0;
-    let uniqueNonActiveMatches = 0;
-    const probeSources = tailSpoken.length >= 2 ? [spokenWords, tailSpoken] : [spokenWords];
-
-    for (const src of probeSources) {
-      for (let cStart = 0; cStart < candWords.length; cStart++) {
-        let cursor = cStart;
-        let matches = 0;
-        let uniqueMatches = 0;
-        for (let s = 0; s < src.length && cursor < candWords.length; s++) {
-          if (wordsRoughlyMatch(candWords[cursor], src[s])) {
-            matches += 1;
-            const alsoInActive = activeWords.some((aw) => wordsRoughlyMatch(aw, candWords[cursor]));
-            if (!alsoInActive) uniqueMatches += 1;
-            cursor += 1;
-          }
+  // Helper: checks if spokenWords starting at `sStart` matches `candIdx`
+  const matchFromAyah = (candIdx: number, sStart: number): number => {
+    const cw = ayahNormWords[candIdx];
+    if (!cw || cw.length === 0) return 0;
+    let best = 0;
+    // Prefer matching from start of candIdx, or >=2 consecutive words inside candIdx
+    const maxStart = Math.min(cw.length - 1, 3);
+    for (let c0 = 0; c0 <= maxStart; c0++) {
+      let c = c0;
+      let s = sStart;
+      let matches = 0;
+      while (c < cw.length && s < spokenWords.length) {
+        if (wordsRoughlyMatch(cw[c], spokenWords[s])) {
+          matches += 1;
+          c += 1;
+          s += 1;
+        } else if (
+          c + 1 < cw.length &&
+          wordsRoughlyMatch(`${cw[c]}${cw[c + 1]}`, spokenWords[s])
+        ) {
+          matches += 2;
+          c += 2;
+          s += 1;
+        } else {
+          break;
         }
-        if (matches > bestMatches || (matches === bestMatches && uniqueMatches > uniqueNonActiveMatches)) {
-          bestMatches = matches;
-          uniqueNonActiveMatches = uniqueMatches;
+      }
+      if (matches > best) best = matches;
+    }
+    return best;
+  };
+
+  let ayahIdx = activeAyahIndex;
+  let wordIdx = 0;
+  let s = 0;
+  let unmatchedStreak = 0;
+  let currentAyahStartWordOffset = 0;
+
+  while (s < spokenWords.length && ayahIdx < pageAyahs.length) {
+    const curNorm = ayahNormWords[ayahIdx];
+    const curOrig = ayahOrigWords[ayahIdx];
+    if (!curNorm || curNorm.length === 0) {
+      ayahIdx += 1;
+      wordIdx = 0;
+      currentAyahStartWordOffset = s;
+      continue;
+    }
+
+    const sw = spokenWords[s];
+
+    // 1. Exact/fuzzy match at expected position
+    if (wordsRoughlyMatch(curNorm[wordIdx], sw)) {
+      unmatchedStreak = 0;
+      wordIdx += 1;
+      s += 1;
+      if (wordIdx >= curNorm.length) {
+        ayahIdx += 1;
+        wordIdx = 0;
+        currentAyahStartWordOffset = s;
+      }
+      continue;
+    }
+
+    // 2. Merged two-word token in speech recognizer (e.g. ياأيها / هاأنتم)
+    if (
+      wordIdx + 1 < curNorm.length &&
+      wordsRoughlyMatch(`${curNorm[wordIdx]}${curNorm[wordIdx + 1]}`, sw)
+    ) {
+      unmatchedStreak = 0;
+      wordIdx += 2;
+      s += 1;
+      if (wordIdx >= curNorm.length) {
+        ayahIdx += 1;
+        wordIdx = 0;
+        currentAyahStartWordOffset = s;
+      }
+      continue;
+    }
+
+    // 3. Student repeated the immediately preceding word (stammer/self-correction)
+    if (s > 0 && wordsRoughlyMatch(spokenWords[s - 1], sw)) {
+      s += 1;
+      continue;
+    }
+
+    // 4. Did student jump to ANOTHER Ayah on the page? (Forward Ayahs first, then earlier Ayahs)
+    const searchOrder: number[] = [];
+    for (let i = ayahIdx + 1; i < pageAyahs.length; i++) searchOrder.push(i);
+    for (let i = 0; i < ayahIdx; i++) searchOrder.push(i);
+
+    let jumpedCandIdx: number | null = null;
+    for (const candIdx of searchOrder) {
+      const candLen = ayahNormWords[candIdx]?.length ?? 0;
+      if (candLen === 0) continue;
+      const needed = candLen === 1 ? 1 : 2;
+      const matchedAhead = matchFromAyah(candIdx, s);
+      if (matchedAhead >= needed) {
+        const isSingleTrailingDropIntoImmediateNext =
+          candIdx === ayahIdx + 1 && wordIdx >= curNorm.length - 1 && wordIdx > 0;
+        if (!isSingleTrailingDropIntoImmediateNext) {
+          jumpedCandIdx = candIdx;
+          break;
         }
       }
     }
 
-    const neededMatches = candWords.length <= 2 ? candWords.length : 2;
-    const isMatchOtherAyah =
-      bestMatches >= neededMatches &&
-      (candWords.length <= 2 || bestMatches / candWords.length >= 0.35 || bestMatches >= 2) &&
-      (uniqueNonActiveMatches >= 1 || (activeWords.length > 0 && !wordsRoughlyMatch(activeWords[0], spokenWords[0])));
-
-    if (isMatchOtherAyah) {
+    if (jumpedCandIdx !== null) {
+      const skippedNums: number[] = [];
+      if (jumpedCandIdx > ayahIdx) {
+        for (let k = ayahIdx; k < jumpedCandIdx; k++) {
+          skippedNums.push(pageAyahs[k].numberInSurah);
+        }
+      } else {
+        skippedNums.push(pageAyahs[ayahIdx].numberInSurah);
+      }
+      const phraseGap =
+        wordIdx > 0 && wordIdx < curOrig.length ? curOrig.slice(wordIdx).join(' ') : null;
       return {
         skipped: true,
-        skippedAyahNumber: activeAyah.numberInSurah,
-        jumpedToAyahNumber: cand.numberInSurah,
+        skippedAyahNumber: skippedNums[0] ?? pageAyahs[ayahIdx].numberInSurah,
+        skippedAyahNumbers: skippedNums,
+        jumpedToAyahNumber: pageAyahs[jumpedCandIdx].numberInSurah,
+        skippedPhrase: phraseGap,
+        currentAyahIndex: ayahIdx,
+        currentAyahWordIndex: wordIdx,
+        currentAyahStartWordOffset,
       };
     }
-  }
 
-  // Also catch if student jumped to an Ayah from another Surah/page (3+ spoken words, opening doesn't match and >= 3 unmatched words)
-  if (spokenWords.length >= 3) {
-    const matchedCount = activeEval.matchedIndices.length;
-    const openingMatched = wordsRoughlyMatch(activeWords[0], spokenWords[0]);
-    const unmatchedCount = spokenWords.length - matchedCount;
-    if (matchedCount === 0 || (!openingMatched && unmatchedCount >= 3 && matchedCount / spokenWords.length <= 0.3)) {
+    // 5. Intra-Ayah lookahead: did student skip >= 2 words inside the SAME Ayah (e.g. غير المغضوب عليهم -> ولا الضالين)?
+    let matchedLookaheadK = -1;
+    for (let k = wordIdx + 1; k < curNorm.length; k++) {
+      if (!wordsRoughlyMatch(curNorm[k], sw)) continue;
+      const gap = k - wordIdx;
+      const nextMatches =
+        k + 1 < curNorm.length &&
+        s + 1 < spokenWords.length &&
+        wordsRoughlyMatch(curNorm[k + 1], spokenWords[s + 1]);
+      const atAyahEnd = k === curNorm.length - 1;
+      if (gap >= 2 && (nextMatches || atAyahEnd || curNorm.length - k <= 2)) {
+        matchedLookaheadK = k;
+        break;
+      }
+      if (gap === 1 && (nextMatches || s + 1 === spokenWords.length)) {
+        matchedLookaheadK = k;
+        break;
+      }
+    }
+
+    if (matchedLookaheadK > wordIdx) {
+      const gap = matchedLookaheadK - wordIdx;
+      if (gap >= 2) {
+        const omittedPhrase = curOrig.slice(wordIdx, matchedLookaheadK).join(' ');
+        return {
+          skipped: true,
+          skippedAyahNumber: pageAyahs[ayahIdx].numberInSurah,
+          skippedAyahNumbers: [pageAyahs[ayahIdx].numberInSurah],
+          jumpedToAyahNumber: null,
+          skippedPhrase: omittedPhrase,
+          currentAyahIndex: ayahIdx,
+          currentAyahWordIndex: wordIdx,
+          currentAyahStartWordOffset,
+        };
+      }
+      unmatchedStreak = 0;
+      wordIdx = matchedLookaheadK + 1;
+      s += 1;
+      if (wordIdx >= curNorm.length) {
+        ayahIdx += 1;
+        wordIdx = 0;
+        currentAyahStartWordOffset = s;
+      }
+      continue;
+    }
+
+    // 6. Unmatched spoken word (e.g. jumped to another Surah not on this page)
+    unmatchedStreak += 1;
+    s += 1;
+    if (unmatchedStreak >= 3) {
       return {
         skipped: true,
-        skippedAyahNumber: activeAyah.numberInSurah,
+        skippedAyahNumber: pageAyahs[ayahIdx].numberInSurah,
+        skippedAyahNumbers: [pageAyahs[ayahIdx].numberInSurah],
         jumpedToAyahNumber: null,
+        skippedPhrase: null,
+        currentAyahIndex: ayahIdx,
+        currentAyahWordIndex: wordIdx,
+        currentAyahStartWordOffset,
       };
     }
   }
 
-  return { skipped: false, skippedAyahNumber: null, jumpedToAyahNumber: null };
+  return {
+    ...emptyResult,
+    currentAyahIndex: Math.min(ayahIdx, pageAyahs.length - 1),
+    currentAyahWordIndex: wordIdx,
+    currentAyahStartWordOffset,
+  };
+}
+
+export interface NooraniyaSequentialProgress {
+  skipped: boolean;
+  skippedItemIndex: number | null;
+  jumpedToItemIndex: number | null;
+  currentItemIndex: number;
+  completedItemIds: string[];
+  completedAll: boolean;
+}
+
+function stripHamzaSuffix(w: string): string {
+  return w.replace(/ء+$/g, '');
+}
+
+function buildNooraniyaTokenPhrases(item: {
+  arabic: string;
+  ttsArabic?: string;
+  spellingArabic?: string;
+}): string[][] {
+  const rawSources = [item.arabic, item.ttsArabic ?? '', item.spellingArabic ?? ''];
+  const phrases: string[][] = [];
+  const seen = new Set<string>();
+
+  const pushPhrase = (tokens: string[]) => {
+    const clean = tokens.map((t) => t.trim()).filter(Boolean);
+    if (clean.length === 0) return;
+    const key = clean.join(' ');
+    if (!seen.has(key)) {
+      seen.add(key);
+      phrases.push(clean);
+    }
+  };
+
+  for (const src of rawSources) {
+    const norm = normalizeArabicQuran(src);
+    if (!norm) continue;
+    const words = norm.split(/\s+/).filter(Boolean);
+    pushPhrase(words);
+    if (words.length === 1 && words[0].length >= 2) {
+      const noHamza = stripHamzaSuffix(words[0]);
+      if (noHamza.length >= 2) pushPhrase([noHamza]);
+    }
+  }
+
+  return phrases;
+}
+
+function matchNooraniyaItemAt(
+  spokenWords: string[],
+  sStart: number,
+  phrases: string[][]
+): number {
+  let bestConsumed = 0;
+  for (const phrase of phrases) {
+    if (phrase.length === 0 || sStart + phrase.length > spokenWords.length) continue;
+    let ok = true;
+    for (let k = 0; k < phrase.length; k++) {
+      const target = phrase[k];
+      const spoken = spokenWords[sStart + k];
+      if (!spoken) {
+        ok = false;
+        break;
+      }
+      if (target.length === 1) {
+        // Require exact single-letter token match so single chars don't false-match inside longer words
+        if (spoken !== target) {
+          ok = false;
+          break;
+        }
+      } else {
+        const spNoHamza = stripHamzaSuffix(spoken);
+        const tgNoHamza = stripHamzaSuffix(target);
+        const allowFuzzyLong = target.length >= 5 && spoken.length >= 5 && wordsRoughlyMatch(target, spoken);
+        if (spoken !== target && spNoHamza !== tgNoHamza && !allowFuzzyLong) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (ok && phrase.length > bestConsumed) {
+      bestConsumed = phrase.length;
+    }
+  }
+  return bestConsumed;
+}
+
+/**
+ * Walks continuous spoken Nooraniya recitation sequentially from `startItemIndex`.
+ * Automatically advances 1 -> 2 -> 3 as each box is recited cleanly, and catches skips
+ * if a student jumps ahead to a later box without reciting the expected box.
+ */
+export function detectNooraniyaSequentialProgress(
+  startItemIndex: number,
+  items: Array<{ id: string; arabic: string; ttsArabic?: string; spellingArabic?: string }>,
+  spokenArabic: string
+): NooraniyaSequentialProgress {
+  const clampedStart = Math.max(0, Math.min(startItemIndex, Math.max(0, items.length - 1)));
+  const spokenWords = normalizeArabicQuran(spokenArabic)
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (spokenWords.length === 0 || items.length === 0) {
+    return {
+      skipped: false,
+      skippedItemIndex: null,
+      jumpedToItemIndex: null,
+      currentItemIndex: clampedStart,
+      completedItemIds: [],
+      completedAll: false,
+    };
+  }
+
+  const itemPhrases = items.map(buildNooraniyaTokenPhrases);
+  const completedItemIds: string[] = [];
+  let itemIdx = clampedStart;
+  let s = 0;
+
+  while (s < spokenWords.length && itemIdx < items.length) {
+    const consumed = matchNooraniyaItemAt(spokenWords, s, itemPhrases[itemIdx]);
+    if (consumed > 0) {
+      completedItemIds.push(items[itemIdx].id);
+      s += consumed;
+      itemIdx += 1;
+      continue;
+    }
+
+    // Did student repeat the just-completed previous box before continuing?
+    if (itemIdx > clampedStart) {
+      const prevConsumed = matchNooraniyaItemAt(spokenWords, s, itemPhrases[itemIdx - 1]);
+      if (prevConsumed > 0) {
+        s += prevConsumed;
+        continue;
+      }
+    }
+
+    // Check if student jumped ahead to a LATER item (skipping itemIdx)
+    let jumpedIdx: number | null = null;
+    for (let k = itemIdx + 1; k < items.length; k++) {
+      // For single-word spoken items, only flag forward skip on tokens with >= 2 chars (or exact phrase >= 2)
+      const jumpConsumed = matchNooraniyaItemAt(spokenWords, s, itemPhrases[k]);
+      if (jumpConsumed > 0) {
+        const matchedTokenLen = spokenWords[s]?.length ?? 0;
+        if (jumpConsumed >= 2 || matchedTokenLen >= 2) {
+          jumpedIdx = k;
+          break;
+        }
+      }
+    }
+
+    if (jumpedIdx !== null) {
+      return {
+        skipped: true,
+        skippedItemIndex: itemIdx,
+        jumpedToItemIndex: jumpedIdx,
+        currentItemIndex: itemIdx,
+        completedItemIds,
+        completedAll: false,
+      };
+    }
+
+    s += 1;
+  }
+
+  return {
+    skipped: false,
+    skippedItemIndex: null,
+    jumpedToItemIndex: null,
+    currentItemIndex: Math.min(itemIdx, items.length - 1),
+    completedItemIds,
+    completedAll: itemIdx >= items.length,
+  };
 }
 
 /**
@@ -443,8 +760,34 @@ function getAudioCtx(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+export function numberToAmharicWord(n: number): string {
+  const words: Record<number, string> = {
+    1: 'አንድ',
+    2: 'ሁለት',
+    3: 'ሦስት',
+    4: 'አራት',
+    5: 'አምስት',
+    6: 'ስድስት',
+    7: 'ሰባት',
+    8: 'ስምንት',
+    9: 'ዘጠኝ',
+    10: 'አስር',
+    11: 'አስራ አንድ',
+    12: 'አስራ ሁለት',
+    13: 'አስራ ሦስት',
+    14: 'አስራ አራት',
+    15: 'አስራ አምስት',
+    16: 'አስራ ስድስት',
+    17: 'አስራ ሰባት',
+    18: 'አስራ ስምንት',
+    19: 'አስራ ዘጠኝ',
+    20: 'ሀያ',
+  };
+  return words[n] ?? String(n);
+}
+
 /**
- * Plays a crisp "ጢርርር!" alert trill buzzer when a recitation mistake occurs.
+ * Plays a crisp, immediate "ጢርር!" alert trill buzzer when a recitation mistake occurs.
  */
 export function playTirrAlertSound(): void {
   const ctx = getAudioCtx();
@@ -458,49 +801,49 @@ export function playTirrAlertSound(): void {
 
   osc.type = 'sawtooth';
   osc.frequency.setValueAtTime(590, now);
-  osc.frequency.exponentialRampToValueAtTime(420, now + 0.42);
+  osc.frequency.exponentialRampToValueAtTime(420, now + 0.24);
 
-  // Rapid trill modulation for unmistakable "ጢርርር!" texture
+  // Rapid trill modulation for unmistakable "ጢርር!" texture without blocking voice
   lfo.type = 'sine';
-  lfo.frequency.setValueAtTime(28, now);
+  lfo.frequency.setValueAtTime(30, now);
   lfoGain.gain.setValueAtTime(75, now);
   lfo.connect(lfoGain);
   lfoGain.connect(osc.frequency);
 
   mainGain.gain.setValueAtTime(0.001, now);
-  mainGain.gain.linearRampToValueAtTime(0.18, now + 0.03);
-  mainGain.gain.setValueAtTime(0.18, now + 0.34);
-  mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+  mainGain.gain.linearRampToValueAtTime(0.18, now + 0.02);
+  mainGain.gain.setValueAtTime(0.18, now + 0.18);
+  mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
 
   osc.connect(mainGain);
   mainGain.connect(ctx.destination);
 
   osc.start(now);
   lfo.start(now);
-  osc.stop(now + 0.46);
-  lfo.stop(now + 0.46);
+  osc.stop(now + 0.26);
+  lfo.stop(now + 0.26);
 }
 
 /**
- * Plays a stronger triple-pulse warning tone when mistakes exceed 3 (> 3).
+ * Plays a short crisp warning tone when an immediate stop occurs.
  */
 export function playOver3LimitChime(): void {
   const ctx = getAudioCtx();
   if (!ctx) return;
   const now = ctx.currentTime;
-  [0, 0.19, 0.38].forEach((offset) => {
+  [0, 0.12].forEach((offset) => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(480, now + offset);
-    osc.frequency.linearRampToValueAtTime(340, now + offset + 0.14);
+    osc.frequency.setValueAtTime(460, now + offset);
+    osc.frequency.linearRampToValueAtTime(330, now + offset + 0.09);
     gain.gain.setValueAtTime(0.001, now + offset);
-    gain.gain.linearRampToValueAtTime(0.22, now + offset + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
+    gain.gain.linearRampToValueAtTime(0.18, now + offset + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now + offset);
-    osc.stop(now + offset + 0.17);
+    osc.stop(now + offset + 0.11);
   });
 }
 
@@ -527,6 +870,8 @@ export function playStudyBellChime(): void {
   });
 }
 
+const MALE_VOICE_HINT_RE = /\b(male|man|daniel|david|mark|alex|george|arthur|oliver|ryan|guy|maged|tariq|naayf|hamed|bassel|mekdes_?m|ameha)\b/i;
+
 export function speakBrowserFallback(
   text: string,
   lang: 'am' | 'ar' | 'en',
@@ -537,17 +882,31 @@ export function speakBrowserFallback(
     return;
   }
   try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    const targetBcp47 = lang === 'ar' ? 'ar-SA' : lang === 'en' ? 'en-US' : 'am-ET';
-    utter.lang = targetBcp47;
-    utter.rate = 0.95;
-
     const voices = window.speechSynthesis.getVoices?.() ?? [];
     const prefix = lang === 'ar' ? 'ar' : lang === 'en' ? 'en' : 'am';
+    const matchingLangVoices = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
+
+    // Never feed Amharic/Arabic text into an unrelated English system voice (causes unintelligible gibberish)
+    if (lang === 'am' && matchingLangVoices.length === 0) {
+      onDone?.();
+      return;
+    }
+    if (lang === 'ar' && matchingLangVoices.length === 0) {
+      onDone?.();
+      return;
+    }
+
+    const targetBcp47 = lang === 'ar' ? 'ar-SA' : lang === 'en' ? 'en-US' : 'am-ET';
     const matchedVoice =
-      voices.find((v) => v.lang.toLowerCase() === targetBcp47.toLowerCase()) ??
-      voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+      matchingLangVoices.find((v) => MALE_VOICE_HINT_RE.test(v.name)) ??
+      matchingLangVoices.find((v) => v.lang.toLowerCase() === targetBcp47.toLowerCase()) ??
+      matchingLangVoices[0];
+
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = targetBcp47;
+    utter.rate = 1.0;
+    utter.pitch = 0.9;
     if (matchedVoice) {
       utter.voice = matchedVoice;
     }
@@ -562,7 +921,7 @@ export function speakBrowserFallback(
     utter.onerror = finishOnce;
     window.speechSynthesis.speak(utter);
     // Safety guard if browser speechSynthesis drops onend event
-    window.setTimeout(finishOnce, Math.min(9000, Math.max(2500, text.length * 85)));
+    window.setTimeout(finishOnce, Math.min(7000, Math.max(1800, text.length * 70)));
   } catch {
     onDone?.();
   }

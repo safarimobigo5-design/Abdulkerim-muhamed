@@ -22,7 +22,6 @@ import {
   ROLE_TABS,
   ROLES,
   isAdminOrOwnerRole,
-  isExclusiveAdminEmail,
   isValidRole,
   perms,
 } from '../shared/roles.ts';
@@ -377,7 +376,9 @@ export function UsersPage() {
                     <Button size="sm" variant="ghost" onClick={() => openEdit(u)} aria-label={t('edit')}>
                       <Pencil className="size-3.5" />
                     </Button>
-                    {canDelete && u.id !== appData?.user.id && !isExclusiveAdminEmail(u.email) && (
+                    {canDelete &&
+                      u.id !== appData?.user.id &&
+                      !u.roles.some((r) => isAdminOrOwnerRole(r)) && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -426,7 +427,9 @@ export function UsersPage() {
                 value={form.email}
                 onChange={(e) => {
                   const nextEmail = e.target.value;
-                  const allowAdmin = isExclusiveAdminEmail(nextEmail);
+                  const currentAdminEmail = (appData?.user?.email ?? '').trim().toLowerCase();
+                  const allowAdmin =
+                    Boolean(currentAdminEmail) && nextEmail.trim().toLowerCase() === currentAdminEmail;
                   setForm({
                     ...form,
                     email: nextEmail,
@@ -463,8 +466,10 @@ export function UsersPage() {
             <p className="mb-2 text-xs font-medium text-muted-foreground">{t('roles')}</p>
             <div className="grid gap-2 sm:grid-cols-3">
               {ROLES.map((r) => {
-                const targetEmail = editing ? editing.email : form.email;
-                const adminLocked = isAdminOrOwnerRole(r) && !isExclusiveAdminEmail(targetEmail);
+                const targetEmail = (editing ? editing.email : form.email).trim().toLowerCase();
+                const currentAdminEmail = (appData?.user?.email ?? '').trim().toLowerCase();
+                const adminLocked =
+                  isAdminOrOwnerRole(r) && (!currentAdminEmail || targetEmail !== currentAdminEmail);
                 return (
                   <label
                     key={r}
@@ -715,7 +720,7 @@ export function UsersPage() {
                 )}
                 {canDelete &&
                   detailUser.id !== appData?.user.id &&
-                  !isExclusiveAdminEmail(detailUser.email) && (
+                  !detailUser.roles.some((r) => isAdminOrOwnerRole(r)) && (
                   <Button
                     variant="danger"
                     disabled={busy}

@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch } from '../components/ui.tsx';
 import { apiFetch, useToast } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
-import { EXCLUSIVE_ADMIN_EMAIL } from '../shared/roles.ts';
 
 export function SetupPage() {
   const { t } = useI18n();
@@ -82,7 +81,7 @@ export function SetupPage() {
                 <Input
                   type="email"
                   required
-                  placeholder={EXCLUSIVE_ADMIN_EMAIL}
+                  placeholder={t('adminEmailPlaceholder')}
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                 />

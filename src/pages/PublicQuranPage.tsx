@@ -40,6 +40,7 @@ import {
   extractAyahTajweedRules,
   getOrCreateGuestLearnerKey,
   normalizeArabicQuran,
+  numberToAmharicWord,
   parseTajweedSegments,
   playOver3LimitChime,
   playTirrAlertSound,
@@ -234,6 +235,7 @@ export function PublicQuranPage({
     title: string;
     detail: string;
     expectedAyahText?: string;
+    skippedPhrase?: string | null;
     rules?: string[];
     skippedAyahNumbers?: number[];
     jumpedToAyahNumber?: number | null;
@@ -243,12 +245,16 @@ export function PublicQuranPage({
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const lastSpokenErrSigRef = useRef('');
+  const lastCompletedToastAyahRef = useRef<number | null>(null);
+  const liveUiIdxRef = useRef(0);
   const listeningActiveRef = useRef(false);
   const monitorTimerRef = useRef<number | null>(null);
   const liveCheckInFlightRef = useRef(false);
   const lastMonitorChunkCountRef = useRef(0);
   const coachAudioRef = useRef<HTMLAudioElement | null>(null);
   const coachSpeechSeqRef = useRef(0);
+  const coachPresetCacheRef = useRef<Map<string, string>>(new Map());
+  const coachPresetWarmingRef = useRef<Set<string>>(new Set());
   const langRef = useRef(lang);
 
   useEffect(() => {
@@ -599,41 +605,192 @@ export function PublicQuranPage({
     [activeAyah, defaultStudentName, lang, learnerKey, regName, repeatTarget, selectedReciterId, toast]
   );
 
-  // Play 0.85x slow Qari correction for the active Ayah
-  const playActiveQariCorrection = useCallback(() => {
-    stopCoachSpeech();
-    if (!activeAyah) return;
-    const rec = selectedReciter;
-    const audio = audioRef.current ?? new Audio();
-    audioRef.current = audio;
-    audio.pause();
-    audio.src = buildAyahAudioUrl(rec.id, rec.bitrate, activeAyah.number);
-    audio.playbackRate = 0.85;
-    audio.onended = () => setIsPlaying(false);
-    setIsPlaying(true);
-    audio.play().catch(() => setIsPlaying(false));
-  }, [activeAyah, selectedReciter, stopCoachSpeech]);
+  const unlockCoachAudio = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const audio = coachAudioRef.current ?? new Audio();
+    coachAudioRef.current = audio;
+    if (audio.src && !audio.paused) return;
+    try {
+      audio.muted = false;
+      audio.volume = 1;
+      const silent = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      if (!audio.src || audio.paused) {
+        audio.src = silent;
+        audio.play()
+          .then(() => {
+            if (audio.src === silent) {
+              audio.pause();
+              audio.currentTime = 0;
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const warmCoachPresets = useCallback(async (targetLang: 'am' | 'ar' | 'en') => {
+    const kinds = ['ayah_skipped', 'tajweed', 'over3', 'phrase_skipped'] as const;
+    for (const kind of kinds) {
+      const key = `${targetLang}:${kind}`;
+      if (coachPresetCacheRef.current.has(key) || coachPresetWarmingRef.current.has(key)) continue;
+      coachPresetWarmingRef.current.add(key);
+      try {
+        const resp = await fetch(
+          `/api/quran/coach-clip?kind=${encodeURIComponent(kind)}&lang=${encodeURIComponent(targetLang)}&voice=Charon`
+        );
+        if (resp.ok) {
+          const blob = await resp.blob();
+          if (blob.size > 44) {
+            coachPresetCacheRef.current.set(key, URL.createObjectURL(blob));
+          }
+        }
+      } catch {
+        // retry on demand later
+      } finally {
+        coachPresetWarmingRef.current.delete(key);
+      }
+    }
+  }, []);
+
+  // Play 0.85x slow Qari correction for the active (or specified target) Ayah
+  const playActiveQariCorrection = useCallback(
+    (overrideGlobalAyah?: number) => {
+      stopCoachSpeech();
+      const targetGlobalAyah = overrideGlobalAyah ?? activeAyah?.number;
+      if (!targetGlobalAyah) return;
+      const rec = selectedReciter;
+      const audio = audioRef.current ?? new Audio();
+      audioRef.current = audio;
+      audio.pause();
+      audio.src = buildAyahAudioUrl(rec.id, rec.bitrate, targetGlobalAyah);
+      audio.playbackRate = 0.85;
+      audio.onended = () => setIsPlaying(false);
+      setIsPlaying(true);
+      audio.play().catch(() => setIsPlaying(false));
+    },
+    [activeAyah?.number, selectedReciter, stopCoachSpeech]
+  );
+
+  // Instant 2-part professional male coach correction:
+  // Part 1 plays immediately (< 150ms) from pre-warmed cache; Part 2 (specific Ayah #) fetches in parallel & plays seamlessly; then Qari recites.
+  const playInstantStopCoachSequence = useCallback(
+    async (opts: {
+      presetKind: 'ayah_skipped' | 'phrase_skipped' | 'tajweed' | 'over3';
+      followUpText: string;
+      targetLang: 'am' | 'ar' | 'en';
+      overrideGlobalAyah?: number;
+    }) => {
+      stopCoachSpeech();
+      const mySeq = coachSpeechSeqRef.current;
+      const cleanFollowUp = opts.followUpText.trim();
+
+      const proceedToQari = () => {
+        if (coachSpeechSeqRef.current !== mySeq) return;
+        playActiveQariCorrection(opts.overrideGlobalAyah);
+      };
+
+      // Start fetching specific short Part 2 right away in parallel while Part 1 plays
+      const followUpPromise = cleanFollowUp
+        ? apiFetch<{ audioBase64?: string; mimeType?: string }>('/api/quran/coach-tts', {
+            method: 'POST',
+            body: JSON.stringify({ text: cleanFollowUp, lang: opts.targetLang, voice: 'Charon' }),
+          }).catch(() => null)
+        : Promise.resolve(null);
+
+      const playAudioSrc = (src: string, onDone: () => void) => {
+        if (coachSpeechSeqRef.current !== mySeq) return;
+        const audio = coachAudioRef.current ?? new Audio();
+        coachAudioRef.current = audio;
+        audio.pause();
+        audio.src = src;
+        audio.playbackRate = 1.03;
+        audio.onended = () => {
+          if (coachSpeechSeqRef.current === mySeq) onDone();
+        };
+        audio.onerror = () => {
+          if (coachSpeechSeqRef.current === mySeq) onDone();
+        };
+        audio.play().catch(() => {
+          if (coachSpeechSeqRef.current === mySeq) onDone();
+        });
+      };
+
+      const playFollowUpOrQari = async () => {
+        if (coachSpeechSeqRef.current !== mySeq) return;
+        const res = await followUpPromise;
+        if (coachSpeechSeqRef.current !== mySeq) return;
+        if (res?.audioBase64) {
+          playAudioSrc(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`, proceedToQari);
+          return;
+        }
+        if (cleanFollowUp) {
+          speakBrowserFallback(cleanFollowUp, opts.targetLang, proceedToQari);
+        } else {
+          proceedToQari();
+        }
+      };
+
+      const key = `${opts.targetLang}:${opts.presetKind}`;
+      let leadSrc = coachPresetCacheRef.current.get(key) ?? '';
+
+      if (!leadSrc) {
+        try {
+          const resp = await fetch(
+            `/api/quran/coach-clip?kind=${encodeURIComponent(opts.presetKind)}&lang=${encodeURIComponent(opts.targetLang)}&voice=Charon`
+          );
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (blob.size > 44) {
+              leadSrc = URL.createObjectURL(blob);
+              coachPresetCacheRef.current.set(key, leadSrc);
+            }
+          }
+        } catch {
+          // ignore and try Part 2 / fallback
+        }
+      }
+
+      if (coachSpeechSeqRef.current !== mySeq) return;
+
+      if (leadSrc) {
+        playAudioSrc(leadSrc, () => {
+          void playFollowUpOrQari();
+        });
+        return;
+      }
+
+      void playFollowUpOrQari();
+    },
+    [playActiveQariCorrection, stopCoachSpeech]
+  );
 
   // Speak correction/coach message in the exact language the page was opened in, then optionally play slow Qari correction
   const speakCoachCorrection = useCallback(
-    async (spokenText: string, targetLang: 'am' | 'ar' | 'en', playQariAfter: boolean) => {
+    async (
+      spokenText: string,
+      targetLang: 'am' | 'ar' | 'en',
+      playQariAfter: boolean,
+      overrideGlobalAyah?: number
+    ) => {
       stopCoachSpeech();
       const mySeq = coachSpeechSeqRef.current;
       const clean = spokenText.trim();
       if (!clean) {
-        if (playQariAfter) playActiveQariCorrection();
+        if (playQariAfter) playActiveQariCorrection(overrideGlobalAyah);
         return;
       }
 
       const proceedToQari = () => {
         if (coachSpeechSeqRef.current !== mySeq) return;
-        if (playQariAfter) playActiveQariCorrection();
+        if (playQariAfter) playActiveQariCorrection(overrideGlobalAyah);
       };
 
       try {
         const res = await apiFetch<{ audioBase64?: string; mimeType?: string }>('/api/quran/coach-tts', {
           method: 'POST',
-          body: JSON.stringify({ text: clean, lang: targetLang }),
+          body: JSON.stringify({ text: clean, lang: targetLang, voice: 'Charon' }),
         });
         if (coachSpeechSeqRef.current !== mySeq) return;
         if (res.audioBase64) {
@@ -659,7 +816,7 @@ export function PublicQuranPage({
     [playActiveQariCorrection, stopCoachSpeech]
   );
 
-  // Unified Immediate Stop Intervention: halts mic immediately on Tajweed violation, skipped Ayah, or >3 mistakes
+  // Unified Immediate Stop Intervention: halts mic immediately on Tajweed violation, skipped Ayah/phrase, or >3 mistakes
   const triggerImmediateStop = useCallback(
     (opts: {
       kind: 'tajweed' | 'ayah_skipped' | 'over3';
@@ -667,7 +824,9 @@ export function PublicQuranPage({
       rules?: string[];
       skippedAyahNumbers?: number[];
       jumpedToAyahNumber?: number | null;
+      skippedPhrase?: string | null;
       detailOverride?: string;
+      overrideTargetAyahNumber?: number;
     }) => {
       const activeLang = langRef.current;
       listeningActiveRef.current = false;
@@ -689,14 +848,35 @@ export function PublicQuranPage({
       setOver3Blocked(true);
 
       playTirrAlertSound();
-      window.setTimeout(() => playOver3LimitChime(), 160);
+      if (opts.kind === 'over3') {
+        window.setTimeout(() => playOver3LimitChime(), 110);
+      }
 
-      const activeAyahNum = activeAyah?.numberInSurah ?? 1;
-      const expectedText = activeAyah?.textClean?.trim() ?? '';
+      const pageAyahs = pageData?.ayahs ?? [];
+      const activeIdx = activeAyah ? pageAyahs.findIndex((a) => a.number === activeAyah.number) : -1;
+      const firstSkippedNum = opts.skippedAyahNumbers?.[0];
+      const targetAyah =
+        opts.kind === 'ayah_skipped' && firstSkippedNum
+          ? (activeIdx >= 0
+              ? pageAyahs.slice(activeIdx).find((a) => a.numberInSurah === firstSkippedNum)
+              : undefined) ??
+            pageAyahs.find((a) => a.numberInSurah === firstSkippedNum) ??
+            activeAyah
+          : opts.overrideTargetAyahNumber
+            ? pageAyahs.find((a) => a.number === opts.overrideTargetAyahNumber) ?? activeAyah
+            : activeAyah;
+
+      if (targetAyah && targetAyah.number !== activeAyah?.number) {
+        setSelectedAyahNumber(targetAyah.number);
+      }
+
+      const targetAyahNum = targetAyah?.numberInSurah ?? activeAyah?.numberInSurah ?? 1;
+      const expectedText = targetAyah?.textClean?.trim() ?? '';
       const skippedList =
         opts.skippedAyahNumbers && opts.skippedAyahNumbers.length > 0
           ? opts.skippedAyahNumbers
-          : [activeAyahNum];
+          : [targetAyahNum];
+      const skippedPhraseClean = opts.skippedPhrase?.trim() || null;
       const rulesList = opts.rules?.filter(Boolean) ?? [];
 
       let title = '';
@@ -712,10 +892,10 @@ export function PublicQuranPage({
         const rulesStr = rulesList.join('፣ ');
         const defaultTajweedDetail =
           activeLang === 'ar'
-            ? `تم إيقافك فوراً لمخالفة حكم التجويد${rulesStr ? ` (${rulesStr})` : ''}. اقرأ الآية رقم ${activeAyahNum} بالتجويد الصحيح: ${expectedText}`
+            ? `تم إيقافك فوراً لمخالفة حكم التجويد${rulesStr ? ` (${rulesStr})` : ''}. اقرأ الآية رقم ${targetAyahNum} بالتجويد الصحيح: ${expectedText}`
             : activeLang === 'en'
-              ? `Recitation stopped immediately due to a Tajweed violation${rulesStr ? ` (${rulesStr})` : ''}. You need to recite Ayah #${activeAyahNum} properly: ${expectedText}`
-              : `የተጅዊድ ህግ${rulesStr ? ` (${rulesStr})` : ''} ስለተጣሰ ቆመዋል! ማለት ያለብዎት አንቀጽ ${activeAyahNum}፦ «${expectedText}» ነው።`;
+              ? `Recitation stopped immediately due to a Tajweed violation${rulesStr ? ` (${rulesStr})` : ''}. You need to recite Ayah #${targetAyahNum} properly: ${expectedText}`
+              : `የተጅዊድ ህግ${rulesStr ? ` (${rulesStr})` : ''} ስለተጣሰ ቆመዋል! ማለት ያለብዎት አንቀጽ ${targetAyahNum}፦ «${expectedText}» ነው።`;
         detail = opts.detailOverride?.trim()
           ? `${opts.detailOverride.trim()}${
               expectedText && !opts.detailOverride.includes(expectedText.slice(0, 12))
@@ -730,28 +910,34 @@ export function PublicQuranPage({
       } else if (opts.kind === 'ayah_skipped') {
         title =
           activeLang === 'ar'
-            ? 'توقف! تم تخطي آية قرآنية'
+            ? 'توقف! تم تخطي آية أو جزء من الآية'
             : activeLang === 'en'
-              ? 'STOPPED: Quran Ayah Skipped!'
-              : 'ተቁሟል! የቁርዓን አንቀጽ ተዘሏል!';
+              ? 'STOPPED: Quran Ayah or Phrase Skipped!'
+              : 'ተቁሟል! የቁርዓን አንቀጽ ወይም ቃል ተዘሏል!';
         const skippedLabel = skippedList.join(', ');
         const jumpedNoteAr = opts.jumpedToAyahNumber ? ` وقفزت إلى الآية ${opts.jumpedToAyahNumber}` : '';
         const jumpedNoteEn = opts.jumpedToAyahNumber ? ` (jumped to Ayah #${opts.jumpedToAyahNumber})` : '';
         const jumpedNoteAm = opts.jumpedToAyahNumber ? ` (ወደ አንቀጽ ${opts.jumpedToAyahNumber} ዘለዋል)` : '';
-        const defaultSkipDetail =
-          activeLang === 'ar'
-            ? `لقد تخطيت الآية رقم ${skippedLabel}${jumpedNoteAr}! الواجب عليك قراءته الآن هو الآية ${skippedLabel}: «${expectedText}».`
+        const defaultSkipDetail = skippedPhraseClean && !opts.jumpedToAyahNumber
+          ? activeLang === 'ar'
+            ? `لقد تخطيت جزءاً من الآية رقم ${targetAyahNum}: «${skippedPhraseClean}». الواجب قراءته كاملاً: «${expectedText}».`
             : activeLang === 'en'
-              ? `You skipped Ayah #${skippedLabel}${jumpedNoteEn}! You need to recite Ayah #${skippedLabel}: «${expectedText}».`
-              : `አንቀጽ ${skippedLabel} ተዘሏል${jumpedNoteAm}! አሁን ማለት ያለብዎት አንቀጽ ${skippedLabel}፦ «${expectedText}» ነው።`;
+              ? `You skipped part of Ayah #${targetAyahNum}: «${skippedPhraseClean}». You need to recite the full Ayah: «${expectedText}».`
+              : `ከአንቀጽ ${targetAyahNum} ውስጥ «${skippedPhraseClean}» የሚለውን ዘለዋል! ሙሉውን ማለት ያለብዎት፦ «${expectedText}» ነው።`
+          : activeLang === 'ar'
+            ? `لقد تخطيت الآية رقم ${skippedLabel}${jumpedNoteAr}! الواجب عليك قراءته الآن هو الآية ${targetAyahNum}: «${expectedText}».`
+            : activeLang === 'en'
+              ? `You skipped Ayah #${skippedLabel}${jumpedNoteEn}! You need to recite Ayah #${targetAyahNum} first: «${expectedText}».`
+              : `አንቀጽ ${skippedLabel} ተዘሏል${jumpedNoteAm}! አሁን ማለት ያለብዎት አንቀጽ ${targetAyahNum}፦ «${expectedText}» ነው።`;
+        const mustSaySegment = skippedPhraseClean || expectedText;
         detail = opts.detailOverride?.trim()
           ? `${opts.detailOverride.trim()}${
-              expectedText && !opts.detailOverride.includes(expectedText.slice(0, 12))
+              mustSaySegment && !opts.detailOverride.includes(mustSaySegment.slice(0, 12))
                 ? activeLang === 'ar'
-                  ? ` الواجب قراءته الآن: «${expectedText}»`
+                  ? ` الواجب قراءته الآن: «${mustSaySegment}»`
                   : activeLang === 'en'
-                    ? ` You should say: «${expectedText}»`
-                    : ` ማለት ያለብዎት፦ «${expectedText}»`
+                    ? ` You should say: «${mustSaySegment}»`
+                    : ` ማለት ያለብዎት፦ «${mustSaySegment}»`
                 : ''
             }`
           : defaultSkipDetail;
@@ -767,8 +953,8 @@ export function PublicQuranPage({
           (activeLang === 'ar'
             ? `تجاوزت ثلاثة أخطاء${opts.reasonWord ? ` عند "${opts.reasonWord}"` : ''}. الواجب قراءته الآن: «${expectedText}».`
             : activeLang === 'en'
-              ? `More than 3 mistakes detected${opts.reasonWord ? ` near "${opts.reasonWord}"` : ''}. Please recite Ayah #${activeAyahNum}: «${expectedText}».`
-              : `ከ3 በላይ ስህተት ተገኝቷል${opts.reasonWord ? ` ("${opts.reasonWord}")` : ''}፤ ማለት ያለብዎት አንቀጽ ${activeAyahNum}፦ «${expectedText}» ነው።`);
+              ? `More than 3 mistakes detected${opts.reasonWord ? ` near "${opts.reasonWord}"` : ''}. Please recite Ayah #${targetAyahNum}: «${expectedText}».`
+              : `ከ3 በላይ ስህተት ተገኝቷል${opts.reasonWord ? ` ("${opts.reasonWord}")` : ''}፤ ማለት ያለብዎት አንቀጽ ${targetAyahNum}፦ «${expectedText}» ነው።`);
       }
 
       setStopAlert({
@@ -776,35 +962,80 @@ export function PublicQuranPage({
         title,
         detail,
         expectedAyahText: expectedText || undefined,
+        skippedPhrase: skippedPhraseClean,
         rules: rulesList,
         skippedAyahNumbers: opts.kind === 'ayah_skipped' ? skippedList : undefined,
         jumpedToAyahNumber: opts.jumpedToAyahNumber ?? null,
       });
       setAiCoachFeedback(detail);
+
+      const presetKind: 'ayah_skipped' | 'phrase_skipped' | 'tajweed' | 'over3' =
+        opts.kind === 'tajweed'
+          ? 'tajweed'
+          : opts.kind === 'ayah_skipped'
+            ? skippedPhraseClean && !opts.jumpedToAyahNumber
+              ? 'phrase_skipped'
+              : 'ayah_skipped'
+            : 'over3';
+
+      const amNum = numberToAmharicWord(targetAyahNum);
+      const followUpText =
+        presetKind === 'ayah_skipped'
+          ? activeLang === 'ar'
+            ? `اقرأ الآن الآية رقم ${targetAyahNum}.`
+            : activeLang === 'en'
+              ? `Please recite Ayah ${targetAyahNum} now.`
+              : `አሁን አንቀጽ ${amNum}ን ይቅሩ።`
+          : presetKind === 'phrase_skipped'
+            ? activeLang === 'ar'
+              ? `اقرأ الآية ${targetAyahNum} كاملة دون تخطي.`
+              : activeLang === 'en'
+                ? `Recite all of Ayah ${targetAyahNum} without skipping words.`
+                : `አንቀጽ ${amNum}ን ሳይዘሉ ይቅሩ።`
+            : presetKind === 'tajweed'
+              ? activeLang === 'ar'
+                ? `استمع لتصحيح التجويد في الآية ${targetAyahNum}.`
+                : activeLang === 'en'
+                  ? `Listen to the correct Tajweed for Ayah ${targetAyahNum}.`
+                  : `አንቀጽ ${amNum}ን በተጅዊድ ያዳምጡ።`
+              : activeLang === 'ar'
+                ? `استمع جيداً للآية ${targetAyahNum}.`
+                : activeLang === 'en'
+                  ? `Listen carefully to Ayah ${targetAyahNum}.`
+                  : `አንቀጽ ${amNum}ን በጥሞና ያዳምጡ።`;
+
       window.setTimeout(() => {
-        void speakCoachCorrection(`${title}. ${detail}`, activeLang, true);
-      }, 420);
+        void playInstantStopCoachSequence({
+          presetKind,
+          followUpText,
+          targetLang: activeLang,
+          overrideGlobalAyah: targetAyah?.number,
+        });
+      }, 140);
     },
-    [activeAyah?.numberInSurah, activeAyah?.textClean, clearLiveMonitor, speakCoachCorrection]
+    [activeAyah, clearLiveMonitor, pageData?.ayahs, playInstantStopCoachSequence]
   );
 
   // Trigger Over-3 Mistakes Intervention (delegates to unified stop handler)
   const triggerOver3Intervention = useCallback(
-    (reasonWord?: string) => {
-      triggerImmediateStop({ kind: 'over3', reasonWord });
+    (reasonWord?: string, overrideTargetAyahNumber?: number) => {
+      triggerImmediateStop({ kind: 'over3', reasonWord, overrideTargetAyahNumber });
     },
     [triggerImmediateStop]
   );
 
   const registerMistake = useCallback(
-    (wordLabel: string) => {
+    (wordLabel: string, overrideTargetAyahNumber?: number) => {
       playTirrAlertSound();
       setMistakeNotes((prev) => [wordLabel, ...prev].slice(0, 6));
       setUncorrectedStreak((s) => s + 1);
       setMistakeCount((prev) => {
         const next = prev + 1;
         if (next > 3) {
-          window.setTimeout(() => triggerOver3Intervention(wordLabel), 460);
+          window.setTimeout(
+            () => triggerOver3Intervention(wordLabel, overrideTargetAyahNumber),
+            180
+          );
         }
         return next;
       });
@@ -816,11 +1047,12 @@ export function PublicQuranPage({
     if (!pageData || !activeAyah) return [];
     const idx = pageData.ayahs.findIndex((a) => a.number === activeAyah.number);
     if (idx < 0) return [];
-    const others = [...pageData.ayahs.slice(idx + 1), ...pageData.ayahs.slice(0, idx)];
-    return others.slice(0, 20).map((a) => ({
-      numberInSurah: a.numberInSurah,
-      textClean: a.textClean,
-    }));
+    return pageData.ayahs
+      .slice(idx + 1, idx + 21)
+      .map((a) => ({
+        numberInSurah: a.numberInSurah,
+        textClean: a.textClean,
+      }));
   }, [activeAyah, pageData]);
 
   // Stop Mic & send audio to Gemini for full AI Tajweed + Skip + Word verification
@@ -891,16 +1123,28 @@ export function PublicQuranPage({
           }),
         });
 
-        let clientSkipDetected = {
+        const activeIdx = pageData?.ayahs.findIndex((a) => a.number === activeAyah.number) ?? -1;
+        let clientSkipDetected: {
+          skipped: boolean;
+          skippedAyahNumber: number | null;
+          skippedAyahNumbers: number[];
+          jumpedToAyahNumber: number | null;
+          skippedPhrase: string | null;
+          currentAyahIndex: number;
+          currentAyahWordIndex: number;
+        } = {
           skipped: false,
-          skippedAyahNumber: null as number | null,
-          jumpedToAyahNumber: null as number | null,
+          skippedAyahNumber: null,
+          skippedAyahNumbers: [],
+          jumpedToAyahNumber: null,
+          skippedPhrase: null,
+          currentAyahIndex: Math.max(0, activeIdx),
+          currentAyahWordIndex: 0,
         };
         if (result.transcribedArabic) {
           setSpokenTranscript(result.transcribedArabic);
           const evalRes = evaluateSpokenAgainstAyah(activeAyah.textClean, result.transcribedArabic);
           setMatchedWordIndices(evalRes.matchedIndices);
-          const activeIdx = pageData?.ayahs.findIndex((a) => a.number === activeAyah.number) ?? -1;
           if (pageData?.ayahs && activeIdx >= 0) {
             clientSkipDetected = detectSkippedAyahInSpeech(activeIdx, pageData.ayahs, result.transcribedArabic);
           }
@@ -914,14 +1158,22 @@ export function PublicQuranPage({
             skippedAyahNumbers:
               result.skippedAyahNumbers?.length
                 ? result.skippedAyahNumbers
-                : clientSkipDetected.skippedAyahNumber
-                  ? [clientSkipDetected.skippedAyahNumber]
-                  : undefined,
+                : clientSkipDetected.skippedAyahNumbers.length
+                  ? clientSkipDetected.skippedAyahNumbers
+                  : clientSkipDetected.skippedAyahNumber
+                    ? [clientSkipDetected.skippedAyahNumber]
+                    : undefined,
             jumpedToAyahNumber: result.jumpedToAyahNumber ?? clientSkipDetected.jumpedToAyahNumber ?? null,
+            skippedPhrase: clientSkipDetected.skippedPhrase,
             detailOverride: result.feedback,
           });
           return;
         }
+
+        const progressedAyahObj =
+          pageData?.ayahs && clientSkipDetected.currentAyahIndex > activeIdx
+            ? pageData.ayahs[clientSkipDetected.currentAyahIndex]
+            : undefined;
 
         if (result.tajweedViolated) {
           setMistakeCount((prev) => prev + 1);
@@ -932,11 +1184,15 @@ export function PublicQuranPage({
             kind: 'tajweed',
             rules: result.violatedTajweedRules,
             detailOverride: result.feedback,
+            overrideTargetAyahNumber: progressedAyahObj?.number,
           });
           return;
         }
 
         if (result.hasMistake) {
+          if (progressedAyahObj) {
+            setSelectedAyahNumber(progressedAyahObj.number);
+          }
           playTirrAlertSound();
           const added = Math.max(1, result.mistakeCountEstimate || result.mistakeWords.length || 1);
           setMistakeNotes((prev) => [...result.mistakeWords, ...prev].slice(0, 6));
@@ -946,7 +1202,7 @@ export function PublicQuranPage({
             if (next > 3) {
               exceededLimit = true;
               window.setTimeout(
-                () => triggerOver3Intervention(result.mistakeWords[0]),
+                () => triggerOver3Intervention(result.mistakeWords[0], progressedAyahObj?.number),
                 460
               );
             }
@@ -959,20 +1215,33 @@ export function PublicQuranPage({
           }
         } else if (result.matched) {
           setUncorrectedStreak(0);
+          let nextAyahOnPage: typeof activeAyah | undefined;
+          if (pageData?.ayahs && activeIdx >= 0) {
+            const nextIdx =
+              clientSkipDetected.currentAyahIndex > activeIdx
+                ? clientSkipDetected.currentAyahIndex
+                : activeIdx + 1;
+            nextAyahOnPage = pageData.ayahs[nextIdx];
+            if (nextAyahOnPage) {
+              setSelectedAyahNumber(nextAyahOnPage.number);
+              setMatchedWordIndices([]);
+            }
+          }
+          const nextNum = nextAyahOnPage?.numberInSurah;
           const successMsg =
-            result.feedback ||
-            (activeLang === 'ar'
-              ? 'أحسنت! تلاوة متقنة بالتجويد'
-              : activeLang === 'en'
-                ? 'Well done! Accurate recitation and Tajweed verified.'
-                : 'ጎሽ! ንባብዎ እና ተጅዊድዎ በትክክል ተረጋግጧል።');
-          toast.success(
-            activeLang === 'ar'
-              ? 'أحسنت! تلاوة متقنة بالتجويد'
-              : activeLang === 'en'
-                ? 'Well done! Accurate recitation and Tajweed verified.'
-                : 'ጎሽ! ንባብዎ እና ተጅዊድዎ በትክክል ተረጋግጧል።'
-          );
+            nextNum
+              ? activeLang === 'ar'
+                ? `أحسنت! تلاوة متقنة. تابع الآن الآية رقم ${nextNum}.`
+                : activeLang === 'en'
+                  ? `Well done! Accurate recitation. Continue to Ayah ${nextNum} now.`
+                  : `ጎሽ! አንቀጹ በትክክል ተረጋግጧል። አሁን አንቀጽ ${numberToAmharicWord(nextNum)}ን ይቀጥሉ።`
+              : result.feedback ||
+                (activeLang === 'ar'
+                  ? 'أحسنت! تلاوة متقنة بالتجويد'
+                  : activeLang === 'en'
+                    ? 'Well done! Accurate recitation and Tajweed verified.'
+                    : 'ጎሽ! ንባብዎ እና ተጅዊድዎ በትክክል ተረጋግጧል።');
+          toast.success(successMsg);
           void speakCoachCorrection(successMsg, activeLang, false);
         }
       } catch (err) {
@@ -983,7 +1252,7 @@ export function PublicQuranPage({
         setAiChecking(false);
       }
     },
-    [activeAyah, buildFollowingAyahsPayload, clearLiveMonitor, speakCoachCorrection, toast, triggerImmediateStop, triggerOver3Intervention]
+    [activeAyah, buildFollowingAyahsPayload, clearLiveMonitor, pageData?.ayahs, speakCoachCorrection, toast, triggerImmediateStop, triggerOver3Intervention]
   );
 
   // Start Mic Listening (Web Speech Arabic real-time skip/word check + rolling Gemini Tajweed & skip monitor)
@@ -991,12 +1260,15 @@ export function PublicQuranPage({
     if (!activeAyah) return;
     stopAudio();
     clearLiveMonitor();
+    unlockCoachAudio();
+    void warmCoachPresets(langRef.current);
     setOver3Blocked(false);
     setStopAlert(null);
     setAiCoachFeedback('');
     setSpokenTranscript('');
     setMatchedWordIndices([]);
     lastSpokenErrSigRef.current = '';
+    lastCompletedToastAyahRef.current = null;
 
     let stream: MediaStream | null = null;
     try {
@@ -1028,6 +1300,7 @@ export function PublicQuranPage({
     setIsListening(true);
 
     const activeIdx = pageData?.ayahs.findIndex((a) => a.number === activeAyah.number) ?? -1;
+    liveUiIdxRef.current = Math.max(0, activeIdx);
     const followingAyahs = buildFollowingAyahsPayload();
 
     // Fast rolling Gemini live guard: checks cumulative valid WebM audio every 2.2s for skipped Ayahs & Tajweed violations
@@ -1076,10 +1349,18 @@ export function PublicQuranPage({
 
         if (!listeningActiveRef.current) return;
 
-        let clientSkip = {
+        let clientSkip: {
+          skipped: boolean;
+          skippedAyahNumber: number | null;
+          skippedAyahNumbers: number[];
+          jumpedToAyahNumber: number | null;
+          skippedPhrase: string | null;
+        } = {
           skipped: false,
-          skippedAyahNumber: null as number | null,
-          jumpedToAyahNumber: null as number | null,
+          skippedAyahNumber: null,
+          skippedAyahNumbers: [],
+          jumpedToAyahNumber: null,
+          skippedPhrase: null,
         };
         if (res.transcribedArabic) {
           setSpokenTranscript(res.transcribedArabic);
@@ -1097,10 +1378,13 @@ export function PublicQuranPage({
             skippedAyahNumbers:
               res.skippedAyahNumbers?.length
                 ? res.skippedAyahNumbers
-                : clientSkip.skippedAyahNumber
-                  ? [clientSkip.skippedAyahNumber]
-                  : undefined,
+                : clientSkip.skippedAyahNumbers.length
+                  ? clientSkip.skippedAyahNumbers
+                  : clientSkip.skippedAyahNumber
+                    ? [clientSkip.skippedAyahNumber]
+                    : undefined,
             jumpedToAyahNumber: res.jumpedToAyahNumber ?? clientSkip.jumpedToAyahNumber ?? null,
+            skippedPhrase: clientSkip.skippedPhrase,
             detailOverride: res.feedback,
           });
           return;
@@ -1110,10 +1394,13 @@ export function PublicQuranPage({
           if (res.violatedTajweedRules?.length) {
             setMistakeNotes((prev) => [...res.violatedTajweedRules!, ...prev].slice(0, 6));
           }
+          const curAyahObj = pageData?.ayahs?.[liveUiIdxRef.current];
           triggerImmediateStop({
             kind: 'tajweed',
             rules: res.violatedTajweedRules,
             detailOverride: res.feedback,
+            overrideTargetAyahNumber:
+              liveUiIdxRef.current > activeIdx ? curAyahObj?.number : undefined,
           });
         }
       } catch {
@@ -1139,38 +1426,89 @@ export function PublicQuranPage({
           const cleanTranscript = full.trim();
           setSpokenTranscript(cleanTranscript);
 
-          // 1. Immediate Ayah-Skip Check against subsequent Ayahs on this page
+          // 1. Immediate Sequential Ayah-Skip & Intra-Ayah Phrase-Skip Check + Live 1 -> 2 -> 3 Auto-Advance
+          let currentSegment = cleanTranscript;
+          let currentUiAyah = activeAyah;
           if (pageData?.ayahs && activeIdx >= 0) {
             const skipCheck = detectSkippedAyahInSpeech(activeIdx, pageData.ayahs, cleanTranscript);
             if (skipCheck.skipped) {
               setMistakeCount((prev) => prev + 1);
               triggerImmediateStop({
                 kind: 'ayah_skipped',
-                skippedAyahNumbers: skipCheck.skippedAyahNumber ? [skipCheck.skippedAyahNumber] : undefined,
+                skippedAyahNumbers: skipCheck.skippedAyahNumbers.length
+                  ? skipCheck.skippedAyahNumbers
+                  : skipCheck.skippedAyahNumber
+                    ? [skipCheck.skippedAyahNumber]
+                    : undefined,
                 jumpedToAyahNumber: skipCheck.jumpedToAyahNumber,
+                skippedPhrase: skipCheck.skippedPhrase,
               });
               return;
             }
+
+            const targetUiIdx = Math.max(activeIdx, skipCheck.currentAyahIndex);
+            const targetAyahObj = pageData.ayahs[targetUiIdx];
+            if (targetAyahObj) {
+              currentUiAyah = targetAyahObj;
+            }
+            if (targetUiIdx > liveUiIdxRef.current && targetAyahObj) {
+              const justFinishedAyah = pageData.ayahs[targetUiIdx - 1];
+              liveUiIdxRef.current = targetUiIdx;
+              lastSpokenErrSigRef.current = '';
+              setUncorrectedStreak(0);
+              setSelectedAyahNumber(targetAyahObj.number);
+              if (justFinishedAyah && lastCompletedToastAyahRef.current !== justFinishedAyah.number) {
+                lastCompletedToastAyahRef.current = justFinishedAyah.number;
+                toast.success(
+                  lang === 'ar'
+                    ? `ما شاء الله! أكملت الآية ${justFinishedAyah.numberInSurah} — تابع الآية ${targetAyahObj.numberInSurah}`
+                    : lang === 'en'
+                      ? `MashAllah! Ayah ${justFinishedAyah.numberInSurah} completed — continuing to Ayah ${targetAyahObj.numberInSurah}.`
+                      : `ማሻአላህ! አንቀጽ ${justFinishedAyah.numberInSurah} ተጠናቋል — አንቀጽ ${targetAyahObj.numberInSurah}ን ይቀጥሉ።`
+                );
+              }
+            }
+            if (skipCheck.currentAyahStartWordOffset > 0) {
+              const spokenTokens = normalizeArabicQuran(cleanTranscript).split(/\s+/).filter(Boolean);
+              currentSegment = spokenTokens.slice(skipCheck.currentAyahStartWordOffset).join(' ');
+            }
           }
 
-          // 2. Live Word-by-Word Comparison
-          const evaluation = evaluateSpokenAgainstAyah(activeAyah.textClean, cleanTranscript);
+          // 2. Live Word-by-Word Comparison against current active Ayah in sequence
+          const evaluation = evaluateSpokenAgainstAyah(currentUiAyah.textClean, currentSegment);
           setMatchedWordIndices(evaluation.matchedIndices);
 
           if (evaluation.newMistakeDetected && evaluation.latestMistakeWord) {
-            const sig = `${evaluation.matchedIndices.length}:${evaluation.latestMistakeWord}`;
+            const sig = `${currentUiAyah.number}:${evaluation.matchedIndices.length}:${evaluation.latestMistakeWord}`;
             if (sig !== lastSpokenErrSigRef.current) {
               lastSpokenErrSigRef.current = sig;
-              registerMistake(evaluation.latestMistakeWord);
+              registerMistake(evaluation.latestMistakeWord, currentUiAyah.number);
             }
-          } else if (evaluation.completedAyah) {
+          } else if (
+            evaluation.completedAyah &&
+            lastCompletedToastAyahRef.current !== currentUiAyah.number
+          ) {
+            lastCompletedToastAyahRef.current = currentUiAyah.number;
             setUncorrectedStreak(0);
+            const curIdxOnPage = pageData?.ayahs.findIndex((a) => a.number === currentUiAyah.number) ?? -1;
+            const nextAyahObj = curIdxOnPage >= 0 ? pageData?.ayahs[curIdxOnPage + 1] : undefined;
+            if (nextAyahObj) {
+              liveUiIdxRef.current = curIdxOnPage + 1;
+              setSelectedAyahNumber(nextAyahObj.number);
+              setMatchedWordIndices([]);
+            }
             toast.success(
-              lang === 'ar'
-                ? 'ما شاء الله! أكملت الآية بنجاح'
-                : lang === 'en'
-                  ? 'MashAllah! Ayah recited accurately.'
-                  : 'ማሻአላህ! አንቀጹን በትክክል አንብበዋል።'
+              nextAyahObj
+                ? lang === 'ar'
+                  ? `ما شاء الله! أكملت الآية ${currentUiAyah.numberInSurah} — تابع الآية ${nextAyahObj.numberInSurah}`
+                  : lang === 'en'
+                    ? `MashAllah! Ayah ${currentUiAyah.numberInSurah} completed — continuing to Ayah ${nextAyahObj.numberInSurah}.`
+                    : `ማሻአላህ! አንቀጽ ${currentUiAyah.numberInSurah} ተጠናቋል — አንቀጽ ${nextAyahObj.numberInSurah}ን ይቀጥሉ።`
+                : lang === 'ar'
+                  ? 'ما شاء الله! أكملت الآية بنجاح'
+                  : lang === 'en'
+                    ? 'MashAllah! Ayah recited accurately.'
+                    : 'ማሻአላህ! አንቀጹን በትክክል አንብበዋል።'
             );
           }
         };
@@ -1202,6 +1540,8 @@ export function PublicQuranPage({
     stopAudio,
     toast,
     triggerImmediateStop,
+    unlockCoachAudio,
+    warmCoachPresets,
   ]);
 
   // Register/Update 3x daily schedule for a student
@@ -2018,6 +2358,11 @@ export function PublicQuranPage({
                           : `የተዘለለው አንቀጽ ቁጥር፦ ${stopAlert.skippedAyahNumbers.join('፣ ')}${stopAlert.jumpedToAyahNumber ? ` (ወደ አንቀጽ ${stopAlert.jumpedToAyahNumber} ዘለዋል)` : ''}`}
                     </p>
                   )}
+                  {stopAlert?.skippedPhrase && (
+                    <p dir="rtl" className="rounded border border-destructive/30 bg-background px-2 py-1 font-arabic text-right text-base text-destructive">
+                      {stopAlert.skippedPhrase}
+                    </p>
+                  )}
                   {(stopAlert?.detail || aiCoachFeedback) && (
                     <p className="leading-relaxed text-foreground">
                       {stopAlert?.detail || aiCoachFeedback}
@@ -2042,7 +2387,7 @@ export function PublicQuranPage({
                       type="button"
                       size="sm"
                       variant="primary"
-                      onClick={playActiveQariCorrection}
+                      onClick={() => playActiveQariCorrection()}
                     >
                       <Volume2 className="size-3.5" />
                       {lang === 'ar'

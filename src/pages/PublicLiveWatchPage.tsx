@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, BookOpen, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { AlFalahStudioShowcase } from '../components/AlFalahStudioShowcase.tsx';
 import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
 import { PWAInstallButton } from '../components/PWAControls.tsx';
 import { SafinatAiAssistant } from '../components/SafinatAiAssistant.tsx';
@@ -74,6 +75,8 @@ export function PublicLiveWatchPage() {
         </div>
 
         <PublicLivePlayer />
+
+        <AlFalahStudioShowcase compact />
       </main>
 
       <Modal

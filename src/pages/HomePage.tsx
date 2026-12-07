@@ -19,12 +19,14 @@ import {
   Radio,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Star,
   Video,
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { AlFalahStudioShowcase } from '../components/AlFalahStudioShowcase.tsx';
 import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
 import { PublicRegisterForm } from '../components/PublicRegisterForm.tsx';
 import { PublicRegistrationLookup } from '../components/PublicRegistrationLookup.tsx';
@@ -153,7 +155,7 @@ export function HomePage() {
     : `tel:${contactImoDisplay.replace(/\s+/g, '')}`;
   const contactEmail =
     !profile?.email || profile.email === 'info@alfewzacademy.et'
-      ? 'abuanes0935@gmail.com'
+      ? 'info@alfalahcenter.et'
       : profile.email;
   const contactTelegramUrl =
     !profile?.telegram_url || profile.telegram_url === 'https://t.me/alfewzacademy'
@@ -336,6 +338,10 @@ export function HomePage() {
               <a href="#contact" onClick={() => setMobileNavOpen(false)} className="rounded-lg px-2.5 py-1.5 hover:bg-white/10">
                 {t('navContact')}
               </a>
+              <Link to="/login/admin" onClick={() => setMobileNavOpen(false)} className="inline-flex items-center gap-1.5 rounded-lg border border-gold/40 bg-white/10 px-2.5 py-1.5 text-gold hover:bg-white/20">
+                <ShieldCheck className="size-3.5" />
+                {t('adminSignIn')}
+              </Link>
             </div>
           </div>
         )}
@@ -425,6 +431,9 @@ export function HomePage() {
             </div>
           ))}
         </section>
+
+        {/* Al-Falah Studio Quran Center & Academy Promise + Friday 3:30 Live Schedule */}
+        <AlFalahStudioShowcase onSelectRegister={() => setRegTab('register')} />
 
         {/* Free Trial Class & Monthly Tuition in Birr (About Us) */}
         <section id="about" className="grid gap-5 md:grid-cols-[1.15fr_0.95fr]">
@@ -1421,11 +1430,13 @@ export function HomePage() {
             <a href="#contact" className="hover:text-foreground hover:underline">
               {t('navContact')}
             </a>
-            {bundle?.showAdminFooterLink && (
-              <Link to="/login/admin" className="hover:text-foreground hover:underline">
-                {t('adminSignIn')}
-              </Link>
-            )}
+            <Link
+              to="/login/admin"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 font-semibold text-foreground transition-colors hover:border-primary/45 hover:text-primary"
+            >
+              <ShieldCheck className="size-3.5 text-primary" />
+              {t('adminSignIn')}
+            </Link>
           </div>
         </div>
       </footer>

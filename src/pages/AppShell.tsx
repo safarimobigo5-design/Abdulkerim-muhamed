@@ -284,11 +284,7 @@ function ShellInner({ role }: { role: Role }) {
           <LanguageSwitch tone="dark" />
         </div>
         <Link
-          to={
-            data.user?.email
-              ? `/reset-password?email=${encodeURIComponent(data.user.email)}`
-              : '/reset-password'
-          }
+          to={`/reset-password?role=${role}`}
           onClick={() => setDrawerOpen(false)}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent"
         >

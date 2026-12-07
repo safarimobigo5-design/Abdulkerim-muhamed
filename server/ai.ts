@@ -380,7 +380,6 @@ async function generateWithFallback(
 
 function mapAiError(error: unknown): never {
   const msg = extractErrorText(error);
-  console.error('[server/ai] upstream error:', msg.slice(0, 500));
   const lower = msg.toLowerCase();
   if (lower.includes('429') || lower.includes('resource_exhausted')) {
     const e = new Error('AI_BUSY');
@@ -415,6 +414,7 @@ function mapAiError(error: unknown): never {
     (e as Error & { status?: number }).status = 403;
     throw e;
   }
+  console.warn('[server/ai] unexpected upstream error:', msg.slice(0, 300));
   throw new Error('AI request failed');
 }
 
@@ -426,8 +426,8 @@ export async function analyzeStudentNotes(input: string, lang: 'am' | 'en'): Pro
     const response = await generateWithFallback(
       ai,
       [
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 14_000 },
-        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 12_000, delayBeforeMs: 200 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 24_000 },
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 20_000, delayBeforeMs: 250 },
       ],
       () => ({
         contents: `Analyze the following student progress and attendance notes and identify any at-risk students along with actionable recommendations.\n\nNotes:\n${input}`,
@@ -495,8 +495,8 @@ export async function prioritizeFollowupCases(
     const response = await generateWithFallback(
       ai,
       [
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 14_000 },
-        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 12_000, delayBeforeMs: 200 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 24_000 },
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 20_000, delayBeforeMs: 250 },
       ],
       () => ({
         contents: `Review these open student follow-up cases and rank their urgency and recommended next step.\n\nCases:\n${JSON.stringify(serializedCases)}`,
@@ -614,9 +614,9 @@ export async function askSafinatAssistant(opts: {
       const response = await generateWithFallback(
         ai,
         [
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 9_000 },
-          { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 12_000, delayBeforeMs: 180 },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 10_000, delayBeforeMs: 400 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 18_000 },
+          { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 22_000, delayBeforeMs: 200 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 18_000, delayBeforeMs: 400 },
         ],
         () => ({
           contents: promptParts,
@@ -710,6 +710,117 @@ export async function askSafinatAssistant(opts: {
   return promise;
 }
 
+async function synthesizeSpeechViaLiveApi(opts: {
+  text: string;
+  voice: CoachVoiceId | 'Zephyr';
+  systemInstruction: string;
+  timeoutMs?: number;
+}): Promise<{ audioBase64: string; mimeType: string }> {
+  const liveAi = getLiveAiClient();
+  const pcmChunks: Buffer[] = [];
+  let settled = false;
+  let sessionRef: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      if (pcmChunks.length > 0) {
+        const joined = Buffer.concat(pcmChunks).toString('base64');
+        resolve(ensurePlayableWavBase64(joined, 'audio/pcm;rate=24000'));
+      } else {
+        reject(new Error('AI_TIMEOUT'));
+      }
+    }, opts.timeoutMs ?? 12_000);
+
+    const finishSuccess = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      if (pcmChunks.length === 0) {
+        reject(new Error('AI_EMPTY_RESPONSE'));
+        return;
+      }
+      const joined = Buffer.concat(pcmChunks).toString('base64');
+      resolve(ensurePlayableWavBase64(joined, 'audio/pcm;rate=24000'));
+    };
+
+    const finishError = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      reject(err);
+    };
+
+    liveAi.live
+      .connect({
+        model: 'gemini-4-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: opts.voice },
+            },
+          },
+          systemInstruction: opts.systemInstruction,
+        },
+        callbacks: {
+          onmessage: (message: LiveServerMessage) => {
+            for (const part of message.serverContent?.modelTurn?.parts ?? []) {
+              if (part.inlineData?.data) {
+                pcmChunks.push(Buffer.from(part.inlineData.data, 'base64'));
+              }
+            }
+            if (message.serverContent?.turnComplete || message.serverContent?.generationComplete) {
+              finishSuccess();
+            }
+          },
+          onerror: (ev: ErrorEvent) => {
+            finishError(new Error(ev.message || 'Live speech error'));
+          },
+          onclose: () => {
+            if (!settled) {
+              if (pcmChunks.length > 0) {
+                finishSuccess();
+              } else {
+                finishError(new Error('AI_EMPTY_RESPONSE'));
+              }
+            }
+          },
+        },
+      })
+      .then((session) => {
+        if (settled) {
+          try {
+            session.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        sessionRef = session;
+        session.sendRealtimeInput({ text: opts.text });
+      })
+      .catch(finishError);
+  });
+}
+
 const studyCallTtsCache = new Map<string, { audioBase64: string; mimeType: string; expiresAt: number }>();
 
 export async function generateStudyCallSpeech(opts: {
@@ -735,132 +846,327 @@ export async function generateStudyCallSpeech(opts: {
   }
 
   try {
-    const response = await withTimeout(
-      ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
+    const ttsAttempts: Array<{ model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts'; delayMs: number }> = [
+      { model: 'gemini-3.8-flash-lite-tts', delayMs: 0 },
+      { model: 'gemini-3.8-flash-tts', delayMs: 150 },
+    ];
+    let rawBase64 = '';
+    let rawMimeType: string | undefined;
+    let lastError: unknown;
+    for (let i = 0; i < ttsAttempts.length; i++) {
+      const attempt = ttsAttempts[i];
+      if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+      try {
+        const response = await withTimeout(
+          ttsAi.models.generateContent({
+            model: attempt.model,
+            contents: [
               {
-                text: scriptText,
-                speechMetadata: {
-                  style: 'Warm, respectful, clear Islamic teacher reminder',
-                },
+                role: 'user',
+                parts: [
+                  {
+                    text: scriptText,
+                    speechMetadata: {
+                      style: 'Warm, respectful, clear male Islamic teacher reminder',
+                    },
+                  },
+                ],
               },
             ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Kore' },
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: 'Charon' },
+                },
+              },
             },
-          },
-        },
-      }),
-      12_000
-    );
-
-    const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    const rawBase64 = inlineData?.data ?? '';
-    if (!rawBase64) {
-      throw new Error('AI_EMPTY_RESPONSE');
+          }),
+          20_000
+        );
+        const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        rawBase64 = inlineData?.data ?? '';
+        rawMimeType = inlineData?.mimeType;
+        if (!rawBase64) throw new Error('AI_EMPTY_RESPONSE');
+        break;
+      } catch (err) {
+        lastError = err;
+        if (!isTransientAiError(err) || i === ttsAttempts.length - 1) {
+          rawBase64 = '';
+        }
+      }
     }
-    const { audioBase64, mimeType } = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
+
+    let audioOut: { audioBase64: string; mimeType: string };
+    if (rawBase64) {
+      audioOut = ensurePlayableWavBase64(rawBase64, rawMimeType);
+    } else if (isTransientAiError(lastError)) {
+      audioOut = await synthesizeSpeechViaLiveApi({
+        text: scriptText,
+        voice: 'Charon',
+        systemInstruction:
+          'You are a warm, respectful male Quran teacher. Read the exact message provided word-for-word clearly and naturally in the same language, without adding extra words.',
+      });
+    } else {
+      throw lastError ?? new Error('AI_EMPTY_RESPONSE');
+    }
 
     if (studyCallTtsCache.size > 120) {
       const oldest = studyCallTtsCache.keys().next().value;
       if (oldest) studyCallTtsCache.delete(oldest);
     }
     studyCallTtsCache.set(cacheKey, {
-      audioBase64,
-      mimeType,
+      audioBase64: audioOut.audioBase64,
+      mimeType: audioOut.mimeType,
       expiresAt: Date.now() + 6 * 3600_000,
     });
 
-    return { audioBase64, mimeType, scriptText };
+    return { audioBase64: audioOut.audioBase64, mimeType: audioOut.mimeType, scriptText };
   } catch (err) {
     mapAiError(err);
   }
 }
 
+export type CoachVoiceId = 'Charon' | 'Fenrir' | 'Kore';
+export type CoachPresetKind =
+  | 'ayah_skipped'
+  | 'phrase_skipped'
+  | 'tajweed'
+  | 'over3'
+  | 'nooraniya_rule'
+  | 'nooraniya_skipped'
+  | 'studio_promo';
+
+export const COACH_PRESET_SCRIPTS: Record<CoachPresetKind, Record<'am' | 'ar' | 'en', string>> = {
+  ayah_skipped: {
+    am: 'አቁም! የቁርዓን አንቀጽ ዘለዋል።',
+    ar: 'توقف! لقد تخطيت آية.',
+    en: 'Stop! You skipped an Ayah.',
+  },
+  phrase_skipped: {
+    am: 'አቁም! ከአንቀጹ ውስጥ ቃላት ዘለዋል።',
+    ar: 'توقف! لقد تخطيت كلمات من الآية.',
+    en: 'Stop! You skipped words inside the Ayah.',
+  },
+  tajweed: {
+    am: 'አቁም! የተጅዊድ ህግ ተጥሷል።',
+    ar: 'توقف! خالفت حكم التجويد.',
+    en: 'Stop! Tajweed rule violated.',
+  },
+  over3: {
+    am: 'አቁም! ከሦስት በላይ ስህተት አለ።',
+    ar: 'توقف! تجاوزت ثلاثة أخطاء.',
+    en: 'Stop! More than three mistakes detected.',
+  },
+  nooraniya_rule: {
+    am: 'አቁም! የአነባበብ ህግ ተጥሷል።',
+    ar: 'توقف! خطأ في النطق.',
+    en: 'Stop! Pronunciation rule mistake.',
+  },
+  nooraniya_skipped: {
+    am: 'አቁም! የትምህርት ሳጥን ዘለዋል።',
+    ar: 'توقف! لقد تخطيت خانة الدرس.',
+    en: 'Stop! You skipped a lesson box.',
+  },
+  studio_promo: {
+    am: 'አሰላም አለይኩም ወራህመቱላሂ ወበረካቱሁ። ይህ አልፈላህ ስቱዲዮ የቁርአን ማዕከል እና አካዳሚ ነው። ቁርአን ባለበት ሆኖ ለመማር አልፈላህ ስቱዲዮን ምርጫዎ ያድርጉ። በአካል እና በኦንላይን፣ በመረጡት ሰዓት በሚመችዎት ኡስታዝ — ካልተመችዎት ሰዓቱን መቀየር፣ ካልተመችዎት ኡስታዙን መቀየር በአልፈላህ የቁርአን አካዳሚ ይቻላል። ዘወትር ጁምዓ ምሽት 3 ሰዓት ተኩል የአልፈላህ ስቱዲዮ ቀጥታ ስርጭትን ይከታተሉ፤ የተጅዊድ ትምህርቶች፣ የተጅዊድ ጥያቄ እና መልስ፣ የተጅዊድ ውድድሮች እና የተጅዊድ ፈተናዎች ሁልጊዜ ጁምዓ ምሽት 3 ሰዓት ተኩል ይጠብቅዎታል። አልፈላህ ሁሌም ለእውቀት እና ለለውጥ! አልፈላህ ስቱዲዮን ብቸኛ ምርጫዎ ያድርጉ።',
+    ar: 'السلام عليكم ورحمة الله وبركاته. هذا أستوديو الفلاح مركز وأكاديمية القرآن الكريم. لتعلم القرآن أينما كنتم اجعلوا أستوديو الفلاح خياركم الأول. حضورياً وعبر الإنترنت، في الوقت الذي تختارونه ومع الأستاذ الذي يناسبكم، مع إمكانية تغيير الوقت أو تغيير الأستاذ متى احتجتم. تابعوا البث المباشر لأستوديو الفلاح كل ليلة جمعة الساعة 3:30: دروس التجويد، أسئلة وأجوبة في التجويد، مسابقات التجويد، واختبارات التجويد. الفلاح دائماً للعلم والتغيير.',
+    en: 'Assalamu Alaikum Warahmatullahi Wabarakatuh. This is Al-Falah Studio Quran Center and Academy. Learn the Quran from wherever you are, in-person or online, at your chosen schedule and with your preferred Ustaz — with full flexibility to switch your time or switch your Ustaz anytime. Tune in to the Al-Falah Studio live broadcast every Friday night at 3:30 for live Tajweed lessons, Tajweed Q and A, Tajweed competitions, and Tajweed exams. Al-Falah, always for knowledge and lasting growth.',
+  },
+};
+
 const coachTtsCache = new Map<string, { audioBase64: string; mimeType: string; expiresAt: number }>();
+const inflightCoachTts = new Map<string, Promise<{ audioBase64: string; mimeType: string }>>();
+const COACH_TTS_CACHE_DIR = path.resolve(process.cwd(), 'data', 'coach-tts-cache');
+
+function sanitizeCoachSpokenText(raw: string): string {
+  return raw
+    .replace(/[«»""''()[\]{}]/g, ' ')
+    .replace(/፦/g, '፣ ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 900);
+}
+
+function getDiskCachedCoachTts(cacheKey: string): { audioBase64: string; mimeType: string } | null {
+  try {
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+    const filePath = path.join(COACH_TTS_CACHE_DIR, `${hash}.wav`);
+    if (fs.existsSync(filePath)) {
+      const buf = fs.readFileSync(filePath);
+      if (buf.length > 44) {
+        return { audioBase64: buf.toString('base64'), mimeType: 'audio/wav' };
+      }
+    }
+  } catch {
+    // ignore cache read error
+  }
+  return null;
+}
+
+function saveDiskCachedCoachTts(cacheKey: string, audioBase64: string): void {
+  try {
+    if (!fs.existsSync(COACH_TTS_CACHE_DIR)) {
+      fs.mkdirSync(COACH_TTS_CACHE_DIR, { recursive: true });
+    }
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+    const filePath = path.join(COACH_TTS_CACHE_DIR, `${hash}.wav`);
+    fs.writeFileSync(filePath, Buffer.from(audioBase64, 'base64'));
+  } catch {
+    // ignore disk cache write error
+  }
+}
 
 export async function generateQuranCoachSpeech(opts: {
   text: string;
   lang: 'am' | 'ar' | 'en';
+  voice?: CoachVoiceId;
 }): Promise<{ audioBase64: string; mimeType: string }> {
-  const ttsAi = getLiveAiClient();
-  const cleanText = opts.text.trim().slice(0, 420);
+  const cleanText = sanitizeCoachSpokenText(opts.text);
   if (!cleanText) {
     throw new Error('COACH_TEXT_EMPTY');
   }
+  const voice: CoachVoiceId =
+    opts.voice === 'Fenrir' || opts.voice === 'Kore' || opts.voice === 'Charon'
+      ? opts.voice
+      : 'Charon';
 
-  const cacheKey = `${opts.lang}|${cleanText}`;
+  const cacheKey = `${voice}|${opts.lang}|${cleanText}`;
   const cached = coachTtsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { audioBase64: cached.audioBase64, mimeType: cached.mimeType };
   }
 
+  const diskCached = getDiskCachedCoachTts(cacheKey);
+  if (diskCached) {
+    coachTtsCache.set(cacheKey, {
+      audioBase64: diskCached.audioBase64,
+      mimeType: diskCached.mimeType,
+      expiresAt: Date.now() + 24 * 3600_000,
+    });
+    return diskCached;
+  }
+
+  const existingInflight = inflightCoachTts.get(cacheKey);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
   const styleHint =
     opts.lang === 'ar'
-      ? 'Clear, calm, caring Quran Tajweed teacher speaking Modern Standard Arabic only'
+      ? 'Studio-clear, dignified, authoritative male Quran teacher (Ustaz) speaking crisp, articulate Modern Standard Arabic with broadcast clarity.'
       : opts.lang === 'en'
-        ? 'Clear, calm, encouraging Quran Tajweed teacher speaking clear English only'
-        : 'Clear, calm, caring Ethiopian Amharic Quran teacher speaking natural Amharic only';
+        ? 'Studio-clear, calm, authoritative male Quran instructor speaking crisp, well-paced English.'
+        : 'Studio-clear, calm, authoritative Ethiopian male Ustaz and broadcaster speaking pure, unhurried, crisp Amharic.';
 
-  try {
-    const response = await withTimeout(
-      ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: cleanText,
-                speechMetadata: {
-                  style: styleHint,
+  const task = (async () => {
+    const ttsAi = getLiveAiClient();
+    const ttsAttempts: Array<{ model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts'; delayMs: number }> = [
+      { model: 'gemini-3.8-flash-lite-tts', delayMs: 0 },
+      { model: 'gemini-3.8-flash-tts', delayMs: 150 },
+    ];
+    let rawBase64 = '';
+    let rawMimeType: string | undefined;
+    let lastError: unknown;
+    try {
+      for (let i = 0; i < ttsAttempts.length; i++) {
+        const attempt = ttsAttempts[i];
+        if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+        try {
+          const response = await withTimeout(
+            ttsAi.models.generateContent({
+              model: attempt.model,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: cleanText,
+                      speechMetadata: {
+                        style: styleHint,
+                      },
+                    },
+                  ],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: voice },
+                  },
                 },
               },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Kore' },
-            },
-          },
-        },
-      }),
-      12_000
-    );
+            }),
+            18_000
+          );
+          const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          rawBase64 = inlineData?.data ?? '';
+          rawMimeType = inlineData?.mimeType;
+          if (!rawBase64) throw new Error('AI_EMPTY_RESPONSE');
+          break;
+        } catch (err) {
+          lastError = err;
+          if (!isTransientAiError(err) || i === ttsAttempts.length - 1) {
+            rawBase64 = '';
+          }
+        }
+      }
 
-    const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    const rawBase64 = inlineData?.data ?? '';
-    if (!rawBase64) {
-      throw new Error('AI_EMPTY_RESPONSE');
+      let audioOut: { audioBase64: string; mimeType: string };
+      if (rawBase64) {
+        audioOut = ensurePlayableWavBase64(rawBase64, rawMimeType);
+      } else if (isTransientAiError(lastError)) {
+        audioOut = await synthesizeSpeechViaLiveApi({
+          text: cleanText,
+          voice,
+          timeoutMs: cleanText.length > 200 ? 22_000 : 12_000,
+          systemInstruction:
+            `You are a crisp, professional male Quran teacher (Ustaz) and broadcaster. Speak ONLY the exact text provided by the user word-for-word in ${
+              opts.lang === 'ar' ? 'Arabic' : opts.lang === 'en' ? 'English' : 'Ethiopian Amharic'
+            }, with clear warm studio articulation and zero extra commentary.`,
+        });
+      } else {
+        throw lastError ?? new Error('AI_EMPTY_RESPONSE');
+      }
+
+      if (coachTtsCache.size > 200) {
+        const oldest = coachTtsCache.keys().next().value;
+        if (oldest) coachTtsCache.delete(oldest);
+      }
+      coachTtsCache.set(cacheKey, {
+        audioBase64: audioOut.audioBase64,
+        mimeType: audioOut.mimeType,
+        expiresAt: Date.now() + 24 * 3600_000,
+      });
+      saveDiskCachedCoachTts(cacheKey, audioOut.audioBase64);
+
+      return audioOut;
+    } catch (err) {
+      mapAiError(err);
     }
-    const { audioBase64, mimeType } = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
+  })();
 
-    if (coachTtsCache.size > 100) {
-      const oldest = coachTtsCache.keys().next().value;
-      if (oldest) coachTtsCache.delete(oldest);
-    }
-    coachTtsCache.set(cacheKey, {
-      audioBase64,
-      mimeType,
-      expiresAt: Date.now() + 6 * 3600_000,
-    });
-
-    return { audioBase64, mimeType };
-  } catch (err) {
-    mapAiError(err);
+  inflightCoachTts.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inflightCoachTts.delete(cacheKey);
   }
+}
+
+export async function getCoachPresetClip(opts: {
+  kind: CoachPresetKind;
+  lang: 'am' | 'ar' | 'en';
+  voice?: CoachVoiceId;
+}): Promise<{ audioBase64: string; mimeType: string; scriptText: string }> {
+  const scriptText = COACH_PRESET_SCRIPTS[opts.kind][opts.lang];
+  const audio = await generateQuranCoachSpeech({
+    text: scriptText,
+    lang: opts.lang,
+    voice: opts.voice ?? 'Charon',
+  });
+  return { ...audio, scriptText };
 }
 
 const TAJWEED_RULE_HINTS: Record<string, { en: string; am: string; ar: string }> = {
@@ -935,7 +1241,7 @@ export async function verifyQuranRecitationAudio(opts: {
 
   const followingSection =
     Array.isArray(opts.followingAyahs) && opts.followingAyahs.length > 0
-      ? `\nOther Ayahs on this page (detect if the student skipped Ayah #${opts.ayahNumber ?? '?'} and recited one of these instead):\n` +
+      ? `\nSubsequent Ayahs on this page in STRICT SEQUENTIAL ORDER (if the student continues reciting past Ayah #${opts.ayahNumber ?? '?'}, they MUST recite these one by one in exact order without skipping even 1 Ayah or omitting any phrase):\n` +
         opts.followingAyahs
           .slice(0, 20)
           .map((a) => `- Ayah #${a.numberInSurah}: ${a.textClean}`)
@@ -956,24 +1262,27 @@ export async function verifyQuranRecitationAudio(opts: {
             },
             {
               text:
-                `Expected Quran Ayah${opts.ayahNumber ? ` #${opts.ayahNumber}` : ''} (Arabic):\n${opts.expectedArabic}` +
+                `Starting Expected Quran Ayah${opts.ayahNumber ? ` #${opts.ayahNumber}` : ''} (Arabic):\n${opts.expectedArabic}` +
                 tajweedPromptSection +
                 followingSection +
-                `\n\nEvaluate the student's audio recitation strictly for BOTH:\n` +
-                `1) Skipped Ayah check: Did the student skip Ayah${opts.ayahNumber ? ` #${opts.ayahNumber}` : ''} (for example by reciting any of the other Ayahs listed above, OR reciting a completely different Quran Ayah instead of the expected Ayah, OR skipping past the start of the expected Ayah)?\n` +
+                `\n\nEvaluate the student's audio recitation strictly for ALL of:\n` +
+                `1) Strict Sequential Ayah Continuity & Skip Check: Track every Ayah recited in the audio from Ayah #${opts.ayahNumber ?? 1} forward. ` +
+                `If the student skips Ayah #${opts.ayahNumber ?? 1}, OR completes Ayah #${opts.ayahNumber ?? 1} (and possibly #${(opts.ayahNumber ?? 1) + 1}) and then skips even ONE subsequent Ayah (for example reciting Ayah 1 -> Ayah 2 -> Ayah 5 skips [3, 4], or reciting Ayah 5 -> Ayah 7 skips [6]), ` +
+                `OR omits a multi-word phrase inside an Ayah (for example jumping from 'أنعمت عليهم' straight to 'ولا الضالين' while omitting 'غير المغضوب عليهم'), ` +
+                `OR jumps to a completely different Surah/verse, you MUST immediately set ayahSkipped=true!\n` +
                 `2) Tajweed rule adherence (Madd elongation lengths 2/4-5/6 beats, Ghunnah 2-beat nasalization, Qalqalah bounce, Ikhfa, Iqlab, Idgham, silent Hamzat Wasl / Lam Shamsiyyah).\n` +
-                `Also catch any wrong words, missing words, or letter/vowel errors.`,
+                `3) Word accuracy: catch any wrong words, missing words, or letter/vowel errors.`,
             },
           ],
         },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction:
-            `You are a strict, caring Quran Tajweed teacher (Ustaz) who stops students IMMEDIATELY when they skip an Ayah or break a Tajweed rule. ` +
-            `STRICT LANGUAGE RULE: Write ALL explanatory text in violatedTajweedRules and feedback ONLY in ${langLabel}. Do NOT use any other language for feedback (except short quoted Arabic Ayah words when telling them what they should recite). ` +
-            `CRITICAL SKIP RULE: If the student is reciting a DIFFERENT Ayah (one of the other Ayahs on the page OR any other Ayah from the Quran) instead of the Expected Ayah, or jumped past the Expected Ayah, you MUST set ayahSkipped=true, skippedAyahNumbers=[${opts.ayahNumber ?? 1}], jumpedToAyahNumber=(the Ayah number they recited if on the page, or 0 if unknown), and in feedback tell them clearly in ${langLabel} that they skipped the Ayah AND state what they ARE supposed to recite now. ` +
+            `You are a strict, caring Quran Tajweed teacher (Ustaz) who stops students IMMEDIATELY whenever they skip even 1 Ayah, skip a phrase inside an Ayah, or break a Tajweed rule. ` +
+            `STRICT LANGUAGE RULE: Write ALL explanatory text in violatedTajweedRules and feedback ONLY in ${langLabel}. Do NOT use any other language for feedback (except short quoted Arabic Ayah/phrase words when telling them what they should recite). ` +
+            `CRITICAL SEQUENTIAL SKIP RULE: Do NOT allow skipping ANY Ayah anywhere in the audio! Even if the student recited the first Ayah(s) correctly, if they then skip 1 or more subsequent Ayahs (e.g. Ayah 1 -> 2 -> 5 skips 3 and 4) OR skip a phrase inside an Ayah (e.g. omitting 'غير المغضوب عليهم'), you MUST set ayahSkipped=true, put EVERY skipped Ayah number in skippedAyahNumbers in ascending order, set jumpedToAyahNumber to the Ayah they jumped to (or 0 if intra-Ayah/unknown), list any omitted Arabic words/phrase in mistakeWords, and in feedback tell them clearly in ${langLabel} what was skipped AND quote the exact Arabic Ayah or phrase they MUST recite now. ` +
             `Return strict JSON with: ` +
-            `matched (boolean, true ONLY if words AND Tajweed are accurate and no Ayah was skipped), ` +
+            `matched (boolean, true ONLY if words AND Tajweed are accurate and NO Ayah or phrase was skipped), ` +
             `hasMistake (boolean), ` +
             `tajweedViolated (boolean), ` +
             `violatedTajweedRules (array of specific violated Tajweed rules written strictly in ${langLabel}), ` +
@@ -982,8 +1291,8 @@ export async function verifyQuranRecitationAudio(opts: {
             `jumpedToAyahNumber (integer Ayah number they recited instead, or 0 if not applicable), ` +
             `transcribedArabic (what the student actually recited in Arabic), ` +
             `mistakeCountEstimate (integer 0..10), ` +
-            `mistakeWords (array of mismatched or skipped Arabic words), ` +
-            `and feedback (1-2 clear sentences strictly in ${langLabel} explaining the mistake/skip and stating what they should say).`,
+            `mistakeWords (array of mismatched or skipped Arabic words/phrases), ` +
+            `and feedback (1-2 clear sentences strictly in ${langLabel} explaining the mistake/skip and quoting the exact Arabic Ayah or phrase they must say now).`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1025,7 +1334,7 @@ export async function verifyQuranRecitationAudio(opts: {
           },
         },
       }),
-      14_000
+      24_000
     );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<RecitationCheckResult>;
@@ -1036,7 +1345,7 @@ export async function verifyQuranRecitationAudio(opts: {
       ? parsed.skippedAyahNumbers
           .map((n) => Math.floor(Number(n)))
           .filter((n) => Number.isFinite(n) && n > 0)
-          .slice(0, 5)
+          .slice(0, 12)
       : [];
     const rawJumped = Math.floor(Number(parsed.jumpedToAyahNumber) || 0);
     const jumpedToAyahNumber = rawJumped > 0 ? rawJumped : null;
@@ -1071,9 +1380,10 @@ const nooraniyaTtsCache = new Map<string, { audioBase64: string; mimeType: strin
 const inflightNooraniyaTts = new Map<string, Promise<{ audioBase64: string; mimeType: string }>>();
 const NOORANIYA_CACHE_DIR = path.resolve(process.cwd(), 'data', 'nooraniya-audio-cache');
 
-export type NooraniyaVoiceId = 'Kore' | 'Fenrir' | 'Aoede' | 'Zephyr';
+export type NooraniyaVoiceId = 'Charon' | 'Kore' | 'Fenrir' | 'Aoede' | 'Zephyr';
 
-function resolveGeminiTtsVoice(voice: NooraniyaVoiceId): 'Kore' | 'Fenrir' | 'Zephyr' {
+function resolveGeminiTtsVoice(voice: NooraniyaVoiceId): 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr' {
+  if (voice === 'Charon') return 'Charon';
   if (voice === 'Fenrir') return 'Fenrir';
   if (voice === 'Aoede' || voice === 'Zephyr') return 'Zephyr';
   return 'Kore';
@@ -1108,7 +1418,7 @@ function saveDiskCachedNooraniya(cacheKey: string, audioBase64: string): void {
   }
 }
 
-export function isNooraniyaTileCached(text: string, voice: NooraniyaVoiceId = 'Kore'): boolean {
+export function isNooraniyaTileCached(text: string, voice: NooraniyaVoiceId = 'Charon'): boolean {
   const cleanText = text.trim().slice(0, 260);
   const resolvedVoice = resolveGeminiTtsVoice(voice);
   const cacheKey = `${resolvedVoice}|${cleanText}`;
@@ -1116,6 +1426,8 @@ export function isNooraniyaTileCached(text: string, voice: NooraniyaVoiceId = 'K
   const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
   return fs.existsSync(path.join(NOORANIYA_CACHE_DIR, `${hash}.wav`));
 }
+
+let nooraniyaTtsCooldownUntil = 0;
 
 export async function generateNooraniyaTileSpeech(opts: {
   text: string;
@@ -1126,9 +1438,13 @@ export async function generateNooraniyaTileSpeech(opts: {
     throw new Error('NOORANIYA_TEXT_EMPTY');
   }
   const rawVoice: NooraniyaVoiceId =
-    opts.voice === 'Fenrir' || opts.voice === 'Aoede' || opts.voice === 'Zephyr' || opts.voice === 'Kore'
+    opts.voice === 'Charon' ||
+    opts.voice === 'Fenrir' ||
+    opts.voice === 'Aoede' ||
+    opts.voice === 'Zephyr' ||
+    opts.voice === 'Kore'
       ? opts.voice
-      : 'Kore';
+      : 'Charon';
   const voice = resolveGeminiTtsVoice(rawVoice);
   const cacheKey = `${voice}|${cleanText}`;
 
@@ -1154,22 +1470,14 @@ export async function generateNooraniyaTileSpeech(opts: {
 
   const task = (async () => {
     const ttsAi = getLiveAiClient();
-    const ttsAttempts: Array<{ model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts'; delayMs: number }> = [
-      { model: 'gemini-3.8-flash-lite-tts', delayMs: 0 },
-      { model: 'gemini-3.8-flash-tts', delayMs: 350 },
-      { model: 'gemini-3.8-flash-lite-tts', delayMs: 1400 },
-    ];
+    let audioOut: { audioBase64: string; mimeType: string } | null = null;
     let lastError: unknown;
 
-    for (let i = 0; i < ttsAttempts.length; i++) {
-      const attempt = ttsAttempts[i];
-      if (attempt.delayMs > 0) {
-        await sleep(attempt.delayMs);
-      }
+    if (Date.now() >= nooraniyaTtsCooldownUntil) {
       try {
         const response = await withTimeout(
           ttsAi.models.generateContent({
-            model: attempt.model,
+            model: 'gemini-3.8-flash-lite-tts',
             contents: [
               {
                 role: 'user',
@@ -1193,37 +1501,50 @@ export async function generateNooraniyaTileSpeech(opts: {
               },
             },
           }),
-          14_000
+          6_500
         );
 
         const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
         const rawBase64 = inlineData?.data ?? '';
-        if (!rawBase64) {
-          throw new Error('AI_EMPTY_RESPONSE');
+        if (rawBase64) {
+          audioOut = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
+        } else {
+          lastError = new Error('AI_EMPTY_RESPONSE');
         }
-        const { audioBase64, mimeType } = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
-
-        if (nooraniyaTtsCache.size >= 600) {
-          const oldest = nooraniyaTtsCache.keys().next().value;
-          if (oldest) nooraniyaTtsCache.delete(oldest);
-        }
-        nooraniyaTtsCache.set(cacheKey, {
-          audioBase64,
-          mimeType,
-          expiresAt: Date.now() + 24 * 3600_000,
-        });
-        saveDiskCachedNooraniya(cacheKey, audioBase64);
-
-        return { audioBase64, mimeType };
       } catch (err) {
         lastError = err;
-        console.error(`[Nooraniya TTS attempt ${i + 1}/${ttsAttempts.length} ${attempt.model}]`, extractErrorText(err));
-        if (!isTransientAiError(err) || i === ttsAttempts.length - 1) {
-          break;
+        if (isTransientAiError(err)) {
+          nooraniyaTtsCooldownUntil = Date.now() + 120_000;
         }
       }
     }
-    mapAiError(lastError);
+
+    if (!audioOut) {
+      try {
+        audioOut = await synthesizeSpeechViaLiveApi({
+          text: cleanText,
+          voice,
+          timeoutMs: 9_000,
+          systemInstruction:
+            'You are an expert Arabic Al-Qaida Al-Nooraniya Quran teacher. Pronounce ONLY the exact Arabic letter, harakah, spelling, or word provided clearly and crisply with proper Tajweed Makharij, and nothing else.',
+        });
+      } catch (liveErr) {
+        mapAiError(liveErr ?? lastError);
+      }
+    }
+
+    if (nooraniyaTtsCache.size >= 600) {
+      const oldest = nooraniyaTtsCache.keys().next().value;
+      if (oldest) nooraniyaTtsCache.delete(oldest);
+    }
+    nooraniyaTtsCache.set(cacheKey, {
+      audioBase64: audioOut.audioBase64,
+      mimeType: audioOut.mimeType,
+      expiresAt: Date.now() + 24 * 3600_000,
+    });
+    saveDiskCachedNooraniya(cacheKey, audioOut.audioBase64);
+
+    return audioOut;
   })();
 
   inflightNooraniyaTts.set(cacheKey, task);
@@ -1263,10 +1584,10 @@ export async function verifyNooraniyaRecitationAudio(opts: {
 
   const followingSection =
     Array.isArray(opts.followingItems) && opts.followingItems.length > 0
-      ? `\nOther boxes/items in this Nooraniya lesson (detect if the student skipped "${opts.expectedArabic}" and read one of these instead):\n` +
+      ? `\nSubsequent boxes/items in this Nooraniya lesson in STRICT SEQUENTIAL ORDER (if the student pronounces "${opts.expectedArabic}" accurately and continues sequentially into Item 1 -> Item 2 -> ..., allow that sequential progression without error; ONLY flag a skip if they skip "${opts.expectedArabic}" or jump past any sequential item):\n` +
         opts.followingItems
           .slice(0, 16)
-          .map((item, idx) => `- Item ${idx + 1}: ${item.arabic}${item.phonetic ? ` (${item.phonetic})` : ''}`)
+          .map((item, idx) => `- Next Item #${idx + 1}: ${item.arabic}${item.phonetic ? ` (${item.phonetic})` : ''}`)
           .join('\n')
       : '';
 
@@ -1286,11 +1607,11 @@ export async function verifyNooraniyaRecitationAudio(opts: {
               text:
                 `Al-Qaida Al-Nooraniya Lesson: ${opts.lessonTitle || 'Nooraniya Drill'}\n` +
                 `Rule Focus: ${opts.ruleFocus || 'Makharij, Harakat, Madd, Qalqalah, Shaddah, Ghunnah'}\n` +
-                `Expected Nooraniya Unit (Arabic): ${opts.expectedArabic}` +
+                `Starting Expected Nooraniya Unit (Arabic): ${opts.expectedArabic}` +
                 (opts.expectedPhonetic ? `\nExpected Sound Guide: ${opts.expectedPhonetic}` : '') +
                 followingSection +
                 `\n\nEvaluate the student's audio strictly:\n` +
-                `1) Skipped Unit Check: Did the student skip "${opts.expectedArabic}" and read another item/letter/word from the lesson (or something unrelated)?\n` +
+                `1) Sequential Skip Check: Did the student skip "${opts.expectedArabic}" (or skip an intermediate item while continuing sequentially from "${opts.expectedArabic}" into Next Items #1, #2, ...)? Continuing cleanly in exact order ("${opts.expectedArabic}" -> Next Item #1 -> Next Item #2) with accurate pronunciation is VALID (matched=true, itemSkipped=false).\n` +
                 `2) Nooraniya & Tajweed Rule Check: Check heavy (خ ص ض غ ط ق ظ) vs light articulation, accurate Harakat/Tanween vowel, Madd elongation length (2 or 4-5 or 6 beats), Sukoon stillness, Qalqalah bounce (ق ط ب ج د), Shaddah doubling, and Ghunnah 2-beat nasalization.`,
             },
           ],
@@ -1300,7 +1621,7 @@ export async function verifyNooraniyaRecitationAudio(opts: {
           systemInstruction:
             `You are an expert Al-Qaida Al-Nooraniya & Tajweed teacher (Ustaz) who stops students immediately when they skip a lesson box or mispronounce a Makhraj/Tajweed rule. ` +
             `STRICT LANGUAGE RULE: Write ALL explanatory text in violatedRules and feedback ONLY in ${langLabel} (you may quote the short Arabic target "${opts.expectedArabic}" when showing what they must pronounce). Do NOT mix other languages. ` +
-            `CRITICAL SKIP RULE: If the student read another box or skipped "${opts.expectedArabic}", set itemSkipped=true and set jumpedToItemArabic to the item they read, and state clearly in ${langLabel} what they skipped and what they should say now ("${opts.expectedArabic}"). ` +
+            `CRITICAL SEQUENTIAL SKIP RULE: Reading ONLY "${opts.expectedArabic}" accurately OR continuing cleanly in exact order from "${opts.expectedArabic}" into Next Item #1, #2... WITHOUT skipping any item is valid (itemSkipped=false, matched=true). Set itemSkipped=true ONLY if "${opts.expectedArabic}" was skipped OR an intermediate item was skipped (e.g. "${opts.expectedArabic}" -> Next Item #2 while omitting Next Item #1), set jumpedToItemArabic to what they jumped to, and state clearly in ${langLabel} what they missed. ` +
             `CRITICAL SILENCE/NO-SPEECH RULE: If the audio is silent or unintelligible without valid Arabic effort, set hasMistake=true and ask them politely in ${langLabel} to pronounce "${opts.expectedArabic}" clearly. ` +
             `Return strict JSON matching the schema.`,
           responseMimeType: 'application/json',
@@ -1334,7 +1655,7 @@ export async function verifyNooraniyaRecitationAudio(opts: {
           },
         },
       }),
-      14_000
+      24_000
     );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<NooraniyaCheckResult>;
