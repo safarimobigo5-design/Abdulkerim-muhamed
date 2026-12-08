@@ -240,24 +240,23 @@ export function AppDataProvider({
     [role]
   );
 
-  const refresh = useCallback(async () => {
-    try {
-      if (!getStoredToken()) {
-        if (!authReady) return;
-        if (firebaseUser) {
-          const idToken = await firebaseUser.getIdToken();
-          const { localTime, localDate } = getClientLocalClock();
-          const fbRes = await apiFetch<{ token: string; user: PublicUser }>('/api/auth/firebase', {
-            method: 'POST',
-            body: JSON.stringify({ idToken, role, localTime, localDate }),
-          });
-          setStoredToken(fbRes.token);
-        }
-      }
-      const res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
-      if (!res || !res.user || !Array.isArray(res.notifications)) {
-        throw new Error('API_UNAVAILABLE');
-      }
+  const exchangeFirebaseToken = useCallback(async () => {
+    if (!firebaseUser) return false;
+    const idToken = await firebaseUser.getIdToken(true);
+    const { localTime, localDate } = getClientLocalClock();
+    const fbRes = await apiFetch<{ token: string; user: PublicUser }>('/api/auth/firebase', {
+      method: 'POST',
+      body: JSON.stringify({ idToken, role, localTime, localDate }),
+    });
+    if (fbRes?.token) {
+      setStoredToken(fbRes.token);
+      return true;
+    }
+    return false;
+  }, [firebaseUser, role]);
+
+  const normalizeBootstrap = useCallback(
+    (res: BootstrapData): BootstrapData => {
       const normalized: BootstrapData = {
         ...res,
         people: Array.isArray(res.people) ? res.people : [],
@@ -269,7 +268,38 @@ export function AppDataProvider({
         counts: res.counts && typeof res.counts === 'object' ? res.counts : {},
       };
       checkNewIncomingAlerts(normalized);
-      setData(normalized);
+      return normalized;
+    },
+    [checkNewIncomingAlerts]
+  );
+
+  const refresh = useCallback(async () => {
+    try {
+      if (!getStoredToken()) {
+        if (!authReady) return;
+        if (firebaseUser) {
+          await exchangeFirebaseToken();
+        }
+      }
+      let res: BootstrapData;
+      try {
+        res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && firebaseUser) {
+          const recovered = await exchangeFirebaseToken().catch(() => false);
+          if (recovered) {
+            res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+      if (!res || !res.user || !Array.isArray(res.notifications)) {
+        throw new Error('API_UNAVAILABLE');
+      }
+      setData(normalizeBootstrap(res));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -278,7 +308,7 @@ export function AppDataProvider({
         setLoading(false);
       }
     }
-  }, [role, authReady, firebaseUser, checkNewIncomingAlerts]);
+  }, [role, authReady, firebaseUser, exchangeFirebaseToken, normalizeBootstrap]);
 
   useEffect(() => {
     prevCountsRef.current = null;
@@ -287,36 +317,37 @@ export function AppDataProvider({
   }, [refresh]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!getStoredToken()) return;
-      apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role })
-        .then((res) => {
-          if (!res || !res.user || !Array.isArray(res.notifications)) return;
-          const normalized: BootstrapData = {
-            ...res,
-            people: Array.isArray(res.people) ? res.people : [],
-            groups: Array.isArray(res.groups) ? res.groups : [],
-            courses: Array.isArray(res.courses) ? res.courses : [],
-            leaveReasons: Array.isArray(res.leaveReasons) ? res.leaveReasons : [],
-            ustazSlots: Array.isArray(res.ustazSlots) ? res.ustazSlots : [],
-            notifications: res.notifications,
-            counts: res.counts && typeof res.counts === 'object' ? res.counts : {},
-          };
-          checkNewIncomingAlerts(normalized);
-          setData(normalized);
-        })
-        .catch(() => {
-          // ignore transient poll failure
-        });
+    const timer = window.setInterval(async () => {
+      if (!getStoredToken() && !firebaseUser) return;
+      try {
+        const res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
+        if (!res || !res.user || !Array.isArray(res.notifications)) return;
+        setData(normalizeBootstrap(res));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && firebaseUser) {
+          try {
+            const recovered = await exchangeFirebaseToken();
+            if (recovered) {
+              const retryRes = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
+              if (retryRes && retryRes.user && Array.isArray(retryRes.notifications)) {
+                setData(normalizeBootstrap(retryRes));
+              }
+            }
+          } catch {
+            // ignore transient recovery failure
+          }
+        }
+      }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [role, checkNewIncomingAlerts]);
+  }, [role, firebaseUser, exchangeFirebaseToken, normalizeBootstrap]);
 
   const nameOf = useCallback(
     (id?: string | null) => {
       if (!id || !data) return '—';
       const person = (data.people ?? []).find((p) => p.id === id);
-      return person?.full_name || person?.email || '—';
+      if (!person) return '—';
+      return person.full_name || (person.is_exclusive_admin ? 'Al-Falah Admin' : person.email) || '—';
     },
     [data]
   );

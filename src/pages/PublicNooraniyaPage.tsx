@@ -179,6 +179,35 @@ export function PublicNooraniyaPage({ embedded = false }: { embedded?: boolean }
 
 type NooraniyaVoice = 'Charon' | 'Fenrir' | 'Zephyr';
 
+type NooraniyaTimingMode =
+  | 'letter'
+  | 'harakah'
+  | 'madd2'
+  | 'madd6'
+  | 'sukoon'
+  | 'shaddah'
+  | 'tajweed'
+  | 'spelling';
+
+function getTimingModeForItem(
+  item: NooraniyaItem,
+  lessonNum: number,
+  readingMode: 'direct' | 'spelling'
+): NooraniyaTimingMode {
+  if (readingMode === 'spelling' && item.spellingArabic) return 'spelling';
+  if (lessonNum === 3 || lessonNum === 16) return 'madd6';
+  if (lessonNum === 17) return 'tajweed';
+  if (lessonNum <= 2) return 'letter';
+  if (lessonNum >= 4 && lessonNum <= 6) return 'harakah';
+  if (lessonNum >= 7 && lessonNum <= 9) return 'madd2';
+  if (lessonNum === 10 || lessonNum === 11) return 'sukoon';
+  if (lessonNum >= 12 && lessonNum <= 15) return 'shaddah';
+  if (item.rule === 'madd') return 'madd2';
+  if (item.rule === 'sukoon' || item.rule === 'qalqalah') return 'sukoon';
+  if (item.rule === 'shaddah' || item.rule === 'ghunnah') return 'shaddah';
+  return 'harakah';
+}
+
 const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: string; label_ar: string }> = [
   { id: 'Charon', label_am: 'ኡስታዝ ዓብዱርረሕማን (ግልጽ ወንድ)', label_en: 'Ustaz Abdulrahman (Clear Male)', label_ar: 'الأستاذ عبد الرحمن' },
   { id: 'Fenrir', label_am: 'ቃሪእ ኻሊድ (ወፍራም ወንድ)', label_en: 'Qari Khalid (Deep Male)', label_ar: 'القارئ خالد' },
@@ -238,6 +267,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     playbackSpeed: 1,
     reciterVoice: 'Charon' as NooraniyaVoice,
     readingMode: 'direct' as 'direct' | 'spelling',
+    lessonNumber,
     selectedItemId: activeItem?.id ?? 'l1-1',
     items: activeLesson.items,
   });
@@ -251,6 +281,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       playbackSpeed,
       reciterVoice,
       readingMode,
+      lessonNumber,
       selectedItemId: activeItem?.id ?? '',
       items: activeLesson.items,
     };
@@ -259,6 +290,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     activeLesson.items,
     currentRepeatDone,
     isPlaying,
+    lessonNumber,
     playbackSpeed,
     readingMode,
     reciterVoice,
@@ -378,18 +410,23 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
   }, []);
 
   const fetchOrGetTileAudioSrc = useCallback(
-    async (ttsText: string, voiceOverride?: NooraniyaVoice): Promise<string | null> => {
+    async (
+      ttsText: string,
+      voiceOverride?: NooraniyaVoice,
+      modeOverride?: NooraniyaTimingMode
+    ): Promise<string | null> => {
       const clean = ttsText.trim();
       const voice = voiceOverride ?? playbackRef.current.reciterVoice;
+      const timingMode = modeOverride ?? 'letter';
       if (!clean) return null;
-      const cacheKey = `${voice}|${clean}`;
+      const cacheKey = `${voice}|${timingMode}|${clean}`;
       const cached = ttsCacheRef.current.get(cacheKey);
       if (cached) return cached;
 
       const existingInflight = inflightAudioFetchRef.current.get(cacheKey);
       if (existingInflight) return existingInflight;
 
-      const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}`;
+      const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}&mode=${encodeURIComponent(timingMode)}`;
       const fetchPromise = (async (): Promise<string | null> => {
         try {
           const res = await fetch(audioUrl);
@@ -411,7 +448,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
         try {
           const res = await apiFetch<{ audioBase64?: string; mimeType?: string }>('/api/nooraniya/speak', {
             method: 'POST',
-            body: JSON.stringify({ text: clean, voice }),
+            body: JSON.stringify({ text: clean, voice, mode: timingMode }),
           });
           if (res.audioBase64) {
             const src = `data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`;
@@ -439,17 +476,18 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     let cancelled = false;
     const items = activeLesson.items;
     const curIdx = Math.max(0, items.findIndex((it) => it.id === selectedItemId));
-    const windowItems = items.slice(curIdx, curIdx + 8);
+    const windowItems = items.slice(curIdx, curIdx + 4);
 
     const warmSequentially = async () => {
       for (const item of windowItems) {
         if (cancelled) return;
         const spoken = getSpokenTextForItem(item, readingMode).trim();
-        const key = `${reciterVoice}|${spoken}`;
+        const timingMode = getTimingModeForItem(item, lessonNumber, readingMode);
+        const key = `${reciterVoice}|${timingMode}|${spoken}`;
         if (!spoken || ttsCacheRef.current.has(key)) continue;
-        await fetchOrGetTileAudioSrc(spoken, reciterVoice);
+        await fetchOrGetTileAudioSrc(spoken, reciterVoice, timingMode);
         if (cancelled) return;
-        await new Promise((r) => window.setTimeout(r, 35));
+        await new Promise((r) => window.setTimeout(r, 140));
       }
     };
 
@@ -461,7 +499,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       cancelled = true;
       window.clearTimeout(startTimer);
     };
-  }, [activeLesson.items, fetchOrGetTileAudioSrc, getSpokenTextForItem, readingMode, reciterVoice, selectedItemId]);
+  }, [activeLesson.items, fetchOrGetTileAudioSrc, getSpokenTextForItem, lessonNumber, readingMode, reciterVoice, selectedItemId]);
 
   // Pre-warm next 2 upcoming items during sequential lesson playback
   const prewarmUpcomingItems = useCallback(
@@ -469,13 +507,15 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       if (!playbackRef.current.isPlaying || playbackRef.current.repeatScope !== 'lesson_each') {
         return;
       }
-      const items = playbackRef.current.items;
+      const { items, lessonNumber: curLesson, readingMode: curReadingMode, reciterVoice: curVoice } =
+        playbackRef.current;
       const idx = items.findIndex((i) => i.id === currentItemId);
       if (idx < 0) return;
       for (const offset of [1, 2]) {
         const next = items[idx + offset];
         if (next) {
-          void fetchOrGetTileAudioSrc(getSpokenTextForItem(next));
+          const timingMode = getTimingModeForItem(next, curLesson, curReadingMode);
+          void fetchOrGetTileAudioSrc(getSpokenTextForItem(next), curVoice, timingMode);
         }
       }
     },
@@ -487,13 +527,18 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       const mySeq = ++playbackSeqRef.current;
       const rate = speedOverride ?? playbackRef.current.playbackSpeed;
       const spokenText = getSpokenTextForItem(item);
+      const timingMode = getTimingModeForItem(
+        item,
+        playbackRef.current.lessonNumber,
+        playbackRef.current.readingMode
+      );
       setAudioError('');
-      const cacheKey = `${playbackRef.current.reciterVoice}|${spokenText.trim()}`;
+      const cacheKey = `${playbackRef.current.reciterVoice}|${timingMode}|${spokenText.trim()}`;
       const alreadyCached = ttsCacheRef.current.has(cacheKey);
       if (!alreadyCached) {
         setAudioLoading(true);
       }
-      const src = await fetchOrGetTileAudioSrc(spokenText);
+      const src = await fetchOrGetTileAudioSrc(spokenText, playbackRef.current.reciterVoice, timingMode);
       if (playbackSeqRef.current !== mySeq) {
         setAudioLoading(false);
         return;
@@ -574,7 +619,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
             if (playbackRef.current.isPlaying) {
               void playLoopStep(item, repIndex + 1, scope);
             }
-          }, 110);
+          }, 80);
           return;
         }
 
@@ -586,7 +631,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
               if (playbackRef.current.isPlaying) {
                 void playLoopStep(nextItem, 1, scope);
               }
-            }, 160);
+            }, 125);
             return;
           }
         }
@@ -635,14 +680,14 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     }
   }, []);
 
-  // Play slow model correction for active (or overridden skipped) box
+  // Play crisp clear model correction for active (or overridden skipped) box
   const playSlowModelCorrection = useCallback(
     (overrideItem?: NooraniyaItem) => {
       const target = overrideItem ?? activeItem;
       if (!target) return;
       stopAudio();
       unlockAudioElement(audioRef.current);
-      void playSingleItemOnce(target, 0.8);
+      void playSingleItemOnce(target, 0.95);
     },
     [activeItem, playSingleItemOnce, stopAudio]
   );

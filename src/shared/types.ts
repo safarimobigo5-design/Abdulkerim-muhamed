@@ -48,6 +48,7 @@ export interface AccountRecord {
   is_active: boolean;
   roles: Role[];
   student_id?: string | null;
+  sessions_revoked_before?: number;
   created_at: string;
 }
 
@@ -59,6 +60,7 @@ export interface PublicUser {
   is_active: boolean;
   roles: Role[];
   student_id?: string | null;
+  is_exclusive_admin?: boolean;
   created_at: string;
 }
 

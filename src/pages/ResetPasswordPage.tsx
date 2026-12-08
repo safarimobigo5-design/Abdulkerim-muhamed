@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch } from '../components/ui.tsx';
-import { apiFetch, getStoredToken, useToast } from '../lib/api.tsx';
+import { apiFetch, getStoredToken, setStoredToken, useToast } from '../lib/api.tsx';
+import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
@@ -18,6 +19,7 @@ export function ResetPasswordPage() {
 
   const rawRole = searchParams.get('role') ?? undefined;
   const returnRole: Role = isValidRole(rawRole) ? rawRole : 'admin';
+  const isAdminFlow = isAdminOrOwnerRole(returnRole);
 
   usePageSeo({
     title: `${t('newPassword')} | ${t('appName')}`,
@@ -31,6 +33,7 @@ export function ResetPasswordPage() {
   const [recoveryKeyConfigured, setRecoveryKeyConfigured] = useState<boolean | null>(null);
 
   const [email, setEmail] = useState('');
+  const [showManualAdminEmail, setShowManualAdminEmail] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -38,6 +41,7 @@ export function ResetPasswordPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showRecoveryKey, setShowRecoveryKey] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -51,6 +55,18 @@ export function ResetPasswordPage() {
   }, []);
 
   useEffect(() => {
+    try {
+      const pending = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
+      if (pending === returnRole && firebaseUser?.emailVerified) {
+        window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+        setVerifyMethod('google');
+      }
+    } catch {
+      // ignore storage access issues
+    }
+  }, [firebaseUser, returnRole]);
+
+  useEffect(() => {
     if (!getStoredToken()) {
       setHasSession(false);
       setIsSignedInAdmin(false);
@@ -61,8 +77,9 @@ export function ResetPasswordPage() {
       .then((res) => {
         if (!active) return;
         setHasSession(true);
-        setIsSignedInAdmin(Boolean(res.user?.roles?.some((r) => isAdminOrOwnerRole(r))));
-        if (res.user?.email) {
+        const signedInAdmin = Boolean(res.user?.roles?.some((r) => isAdminOrOwnerRole(r)));
+        setIsSignedInAdmin(signedInAdmin);
+        if (res.user?.email && !res.user.is_exclusive_admin && !isAdminFlow) {
           setEmail((prev) => prev || res.user.email);
         }
       })
@@ -74,27 +91,36 @@ export function ResetPasswordPage() {
     return () => {
       active = false;
     };
-  }, [returnRole]);
+  }, [returnRole, isAdminFlow]);
 
   async function submitReset(payload: { idToken?: string; recoveryKey?: string }) {
-    await apiFetch('/api/auth/reset-password', {
+    const cleanSubmittedEmail =
+      isAdminFlow && !showManualAdminEmail ? '' : email.trim();
+    const res = await apiFetch<{ ok: boolean; token?: string }>('/api/auth/reset-password', {
       method: 'POST',
       role: hasSession ? returnRole : undefined,
       body: JSON.stringify({
-        email: email.trim(),
+        email: cleanSubmittedEmail,
+        role: returnRole,
         newPassword,
         ...(currentPassword ? { currentPassword } : {}),
         ...(payload.idToken ? { idToken: payload.idToken } : {}),
         ...(payload.recoveryKey ? { recoveryKey: payload.recoveryKey } : {}),
       }),
     });
+    if (res?.token) {
+      setStoredToken(res.token);
+    }
     toast.success(t('passwordSaved'));
-    navigate(`/login/${returnRole}`, { replace: true });
+    navigate(hasSession && res?.token ? `/app/${returnRole}` : `/login/${returnRole}`, {
+      replace: true,
+    });
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setUnauthorizedDomain(null);
 
     if (newPassword.length < 8) {
       setErrorMsg('Password must be at least 8 characters.');
@@ -120,16 +146,21 @@ export function ResetPasswordPage() {
       }
 
       // Case 3: Logged-out (or non-admin without currentPassword) Google verification flow
-      const cleanTypedEmail = email.trim().toLowerCase();
+      const cleanTypedEmail =
+        isAdminFlow && !showManualAdminEmail ? '' : email.trim().toLowerCase();
       const matchedExistingFb =
         firebaseUser &&
         firebaseUser.emailVerified &&
-        firebaseUser.email?.trim().toLowerCase() === cleanTypedEmail
+        (!cleanTypedEmail || firebaseUser.email?.trim().toLowerCase() === cleanTypedEmail)
           ? firebaseUser
           : null;
 
-      const fbUser = matchedExistingFb ?? (await connectGoogle());
-      if (fbUser.email && cleanTypedEmail !== fbUser.email.trim().toLowerCase()) {
+      const fbUser = matchedExistingFb ?? (await connectGoogle(returnRole));
+      if (
+        cleanTypedEmail &&
+        fbUser.email &&
+        cleanTypedEmail !== fbUser.email.trim().toLowerCase()
+      ) {
         const msg = t('emailMismatchGoogle');
         setErrorMsg(msg);
         toast.error(msg);
@@ -148,6 +179,7 @@ export function ResetPasswordPage() {
         friendly = t('adminEmailRestrictedError');
       } else if (code.includes('auth/unauthorized-domain')) {
         const domain = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setUnauthorizedDomain(domain);
         friendly = t('googleDomainError', { domain });
       } else if (code.includes('auth/popup-blocked')) {
         friendly = t('googlePopupBlocked');
@@ -161,11 +193,31 @@ export function ResetPasswordPage() {
     }
   }
 
+  async function handleSwitchGoogleAccount() {
+    setErrorMsg(null);
+    setUnauthorizedDomain(null);
+    setBusy(true);
+    try {
+      await connectGoogle(returnRole);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : String(err);
+      if (code.includes('auth/unauthorized-domain')) {
+        const domain = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setUnauthorizedDomain(domain);
+        setErrorMsg(t('googleDomainError', { domain }));
+      } else if (!code.includes('popup-closed-by-user') && code !== 'REDIRECTING_GOOGLE') {
+        setErrorMsg(code);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-pattern">
       <div className="flex items-center justify-between p-5">
         <Link
-          to={`/login/${returnRole}`}
+          to={hasSession ? `/app/${returnRole}` : `/login/${returnRole}`}
           className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4 rtl:rotate-180" />
@@ -228,34 +280,111 @@ export function ResetPasswordPage() {
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
                 <span>{errorMsg}</span>
               </div>
+              {unauthorizedDomain && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <code className="rounded bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                    {unauthorizedDomain}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(unauthorizedDomain).catch(() => {});
+                      toast.success(t('domainCopied', { domain: unauthorizedDomain }));
+                    }}
+                    className="rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    {t('copyDomainBtn')}
+                  </button>
+                </div>
+              )}
               {!hasSession && verifyMethod === 'google' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVerifyMethod('recovery');
-                    setErrorMsg(null);
-                  }}
-                  className="rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
-                >
-                  {t('useRecoveryKeyTab')}
-                </button>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerifyMethod('recovery');
+                      setErrorMsg(null);
+                    }}
+                    className="rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    {t('useRecoveryKeyTab')}
+                  </button>
+                  {firebaseUser && (
+                    <button
+                      type="button"
+                      onClick={handleSwitchGoogleAccount}
+                      className="rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                    >
+                      {t('signInGoogle')}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <Field label={t('email')}>
-              <Input
-                type="email"
-                required
-                autoComplete="email"
-                placeholder={
-                  isAdminOrOwnerRole(returnRole) ? t('adminEmailPlaceholder') : 'name@alhudagateway.et'
-                }
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </Field>
+            {isAdminFlow && !showManualAdminEmail ? (
+              <div className="rounded-xl border border-primary/25 bg-primary/5 p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">
+                      {t('adminEmailHiddenBadge')}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {t('adminOnlyEmailNote')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowManualAdminEmail(true)}
+                  className="mt-2 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  {t('enterEmailManuallyToggle')}
+                </button>
+              </div>
+            ) : (
+              <Field label={t('email')}>
+                <Input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder={isAdminFlow ? t('adminEmailPlaceholder') : 'name@alhudagateway.et'}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                {isAdminFlow && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowManualAdminEmail(false);
+                      setEmail('');
+                    }}
+                    className="mt-1.5 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {t('hideEmailToggle')}
+                  </button>
+                )}
+              </Field>
+            )}
+
+            {!hasSession && verifyMethod === 'google' && firebaseUser?.emailVerified && (
+              <div className="flex items-start gap-2 rounded-xl border border-success/35 bg-success/10 p-3 text-xs text-foreground">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                <div className="space-y-1">
+                  <p>{t('googleVerifiedReadyReset')}</p>
+                  <button
+                    type="button"
+                    onClick={handleSwitchGoogleAccount}
+                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                  >
+                    {t('signInGoogle')}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {hasSession && !isSignedInAdmin && (
               <Field label={t('currentPassword')}>
@@ -270,9 +399,13 @@ export function ResetPasswordPage() {
 
             {!hasSession && verifyMethod === 'recovery' && (
               <>
-                {recoveryKeyConfigured === false && (
+                {recoveryKeyConfigured === false ? (
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
                     {t('recoveryKeyNotConfiguredError')}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
+                    {t('recoveryKeyUsePrompt')}
                   </div>
                 )}
                 <Field label={t('recoveryKeyLabel')}>
@@ -337,18 +470,14 @@ export function ResetPasswordPage() {
                 ? t('savePassword')
                 : verifyMethod === 'recovery'
                 ? t('recoveryKeySaveBtn')
+                : firebaseUser?.emailVerified
+                ? t('savePassword')
                 : t('verifyGoogleAndSave')}
             </Button>
           </form>
-
-          <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
-            <div className="flex items-start gap-2">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>{t('adminOnlyEmailNote')}</span>
-            </div>
-          </div>
         </div>
       </div>
     </div>
   );
 }
+

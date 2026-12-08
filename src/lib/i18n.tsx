@@ -541,8 +541,8 @@ const DICT: Record<string, [string, string]> = {
   recoveryKeyPlaceholder: ['Enter server recovery key', 'የሰርቨሩን መልሶ ማግኛ ቁልፍ ያስገቡ'],
   recoveryKeySaveBtn: ['Verify recovery key & save password', 'በቁልፍ አረጋግጥ እና የይለፍ ቃል አስቀምጥ'],
   recoveryKeyNotConfiguredError: [
-    'No ADMIN_RECOVERY_KEY is configured in app secrets yet. Please verify with Google above or set ADMIN_RECOVERY_KEY in environment secrets.',
-    'በአፑ Secrets ውስጥ ADMIN_RECOVERY_KEY ገና አልተቀመጠም። በGoogle አረጋግጥን ይሞክሩ ወይም ADMIN_RECOVERY_KEY በSecrets ውስጥ ያስገቡ።',
+    'No recovery code is configured yet. Please verify with Google above, or sign in and set a personal recovery code in Admin Security (or ADMIN_RECOVERY_KEY in Secrets).',
+    'የመልሶ ማግኛ ኮድ ገና አልተዘጋጀም። እባክዎ ከላይ በGoogle ያረጋግጡ፣ ወይም ገብተው በአድሚን ሴኩሪቲ ውስጥ የግል መልሶ ማግኛ ኮድ ያዘጋጁ።',
   ],
   recoveryKeyInvalidError: [
     'Invalid recovery key or unauthorized email.',
@@ -1417,6 +1417,60 @@ const DICT: Record<string, [string, string]> = {
   contactImoNow: ['Tap to call or reach on IMO', 'በኢሞ ለመደወል / ለመገናኘት'],
   contactEmailNow: ['Tap to send email', 'ሲነካ ኢሜይል ይልካል'],
   contactOpenTelegram: ['Join on Telegram', 'ወደ ቴሌግራም ሊንክ ይሂዱ'],
+  adminEmailHiddenBadge: [
+    'Protected Admin Account (Email hidden)',
+    'የተጠበቀ የአድሚን አካውንት (ኢሜይሉ ተደብቋል)',
+  ],
+  adminEmailHiddenHint: [
+    'Only the authorized administrator can sign in here. Enter your password or continue with Google.',
+    'እዚህ መግባት የሚችለው የተፈቀደለት አድሚን ብቻ ነው። የይለፍ ቃልዎን ያስገቡ ወይም በGoogle ይቀጥሉ።',
+  ],
+  enterEmailManuallyToggle: ['Enter email manually', 'ኢሜይሉን በእጅ አስገባ'],
+  hideEmailToggle: ['Hide email again', 'ኢሜይሉን መልሰህ ደብቅ'],
+  continueSavedGoogle: [
+    '1-Tap Sign In with Verified Google Account',
+    'በተረጋገጠው Google አካውንት በአንድ ንክኪ ግባ',
+  ],
+  googleVerifiedReadyReset: [
+    'Your Google session is already verified — enter your new password below and save directly.',
+    'የGoogle ማረጋገጫዎ ዝግጁ ነው — አዲሱን የይለፍ ቃልዎን ከታች አስገብተው በቀጥታ ያስቀምጡ።',
+  ],
+  adminSecurityCenter: ['Admin Password & Recovery', 'የአድሚን ፓስወርድ እና መልሶ ማግኛ'],
+  adminSecuritySub: [
+    'Update your password, set a personal recovery code so you never get locked out, or create a private 1-click bookmark login link.',
+    'የይለፍ ቃልዎን ይቀይሩ፣ እንዳይጠፋብዎ የግል መልሶ ማግኛ ኮድ ያስቀምጡ፣ ወይም ያለ ፓስወርድ የሚያስገባ የግል ሊንክ ይፍጠሩ።',
+  ],
+  personalRecoveryCodeTitle: ['Personal Admin Recovery Code', 'የግል የአድሚን መልሶ ማግኛ ኮድ'],
+  recoveryCodeConfiguredBadge: ['Configured', 'ተዘጋጅቷል'],
+  recoveryCodeNotSetBadge: ['Not set yet', 'ገና አልተዘጋጀም'],
+  generateRecoveryCodeBtn: ['Generate & save recovery code', 'መልሶ ማግኛ ኮድ ፍጠርና አስቀምጥ'],
+  saveCustomRecoveryCodeBtn: ['Save custom recovery code', 'የራሴን ኮድ አስቀምጥ'],
+  customRecoveryPlaceholder: [
+    'Or type your own secret recovery code (8+ chars)',
+    'ወይም የራስዎን ሚስጥራዊ ኮድ ያስገቡ (8+ ፊደላት)',
+  ],
+  recoveryCodeCopyWarning: [
+    'Save this recovery code in a safe place now — for security it cannot be viewed again later.',
+    'ይህንን ኮድ አሁኑኑ ደህንነቱ በተጠበቀ ቦታ ያስቀምጡ — ለደህንነት ሲባል በኋላ ላይ በድጋሚ አይታይም።',
+  ],
+  adminQuickAccessTitle: ['Private 1-Click Admin Login Link', 'የግል 1-ንክኪ የአድሚን መግቢያ ሊንክ'],
+  adminQuickAccessSub: [
+    'Bookmark this private link on your own device so you can re-enter instantly if a browser clears storage or restarts.',
+    'ይህን የግል ሊንክ በራስዎ ስልክ/ኮምፒውተር ላይ ካስቀመጡት ፓስወርድ ቢያስቸግርም በቀጥታ መግባት ይችላሉ።',
+  ],
+  copyAdminQuickLink: ['Create & copy my Admin link', 'የአድሚን መግቢያ ሊንክ ፍጠርና ቅዳ'],
+  revokeAllAdminAccess: ['Revoke other sessions & saved links', 'ሌሎች መግቢያዎችን እና ሊንኮችን ሰርዝ'],
+  allAccessRevoked: [
+    'All other sessions and saved Admin login links have been revoked.',
+    'ሌሎች መግቢያዎችና የተቀመጡ የአድሚን ሊንኮች በሙሉ ተሰርዘዋል።',
+  ],
+  activeSessionsCount: ['{n} active sessions', '{n} ንቁ መግቢያዎች'],
+  activeLinksCount: ['{n} saved direct links', '{n} የተቀመጡ ሊንኮች'],
+  hiddenEmailLabel: ['Hidden (Authorized Admin)', 'ተደብቋል (የአድሚን ኢሜይል)'],
+  recoveryKeyUsePrompt: [
+    'Use your personal Admin Recovery Code (set in Admin Security) or server ADMIN_RECOVERY_KEY.',
+    'በአድሚን ሴኩሪቲ ውስጥ ያዘጋጁትን የግል መልሶ ማግኛ ኮድ ወይም የሰርቨሩን ADMIN_RECOVERY_KEY ያስገቡ።',
+  ],
 };
 
 const AR_DICT: Record<string, string> = {
@@ -1685,7 +1739,8 @@ const AR_DICT: Record<string, string> = {
   recoveryKeyLabel: 'مفتاح الاستعادة (ADMIN_RECOVERY_KEY)',
   recoveryKeyPlaceholder: 'أدخل مفتاح الاستعادة الخاص بالخادم',
   recoveryKeySaveBtn: 'التحقق بالمفتاح وحفظ كلمة المرور',
-  recoveryKeyNotConfiguredError: 'لم يتم ضبط ADMIN_RECOVERY_KEY في إعدادات الخادم. يرجى التحقق عبر Google أو ضبط ADMIN_RECOVERY_KEY.',
+  recoveryKeyNotConfiguredError:
+    'لم يتم إعداد رمز استعادة بعد. يرجى التحقق عبر Google أو إعداد رمز استعادة شخصي من إعدادات أمان المدير.',
   recoveryKeyInvalidError: 'مفتاح الاستعادة غير صحيح أو الحساب غير مخوّل.',
   signedInResetNote: 'أنت مسجّل الدخول — يمكنك تعيين كلمة مرور جديدة لحسابك مباشرة.',
   backToAdminLogin: 'العودة إلى دخول الإدارة',
@@ -1693,6 +1748,30 @@ const AR_DICT: Record<string, string> = {
   resetVerifyHint: 'أعد تعيين كلمة المرور عبر التحقق من Google أو باستخدام مفتاح الاستعادة.',
   currentPassword: 'كلمة المرور الحالية',
   emailMismatchGoogle: 'يجب أن يتطابق البريد الموثق عبر Google مع البريد المدخل أعلاه.',
+  adminEmailHiddenBadge: 'حساب المدير المحمي (البريد مخفي)',
+  adminEmailHiddenHint: 'يقتصر الدخول هنا على المدير المعتمد فقط. أدخل كلمة المرور أو واصل عبر Google.',
+  enterEmailManuallyToggle: 'إدخال البريد يدوياً',
+  hideEmailToggle: 'إخفاء البريد مجدداً',
+  continueSavedGoogle: 'الدخول بنقرة واحدة عبر حساب Google الموثق',
+  googleVerifiedReadyReset: 'جلسة Google موثقة جاهزة — أدخل كلمة المرور الجديدة أدناه واحفظ مباشرة.',
+  adminSecurityCenter: 'كلمة مرور المدير والاستعادة',
+  adminSecuritySub: 'حدّث كلمة المرور أو أنشئ رمز استعادة شخصي أو رابط دخول مباشر خاصاً بك.',
+  personalRecoveryCodeTitle: 'رمز الاستعادة الشخصي للمدير',
+  recoveryCodeConfiguredBadge: 'تم الإعداد',
+  recoveryCodeNotSetBadge: 'غير مضبوط بعد',
+  generateRecoveryCodeBtn: 'إنشاء وحفظ رمز الاستعادة',
+  saveCustomRecoveryCodeBtn: 'حفظ رمز الاستعادة المخصص',
+  customRecoveryPlaceholder: 'أو اكتب رمز استعادة خاصاً (8 أحرف على الأقل)',
+  recoveryCodeCopyWarning: 'احفظ رمز الاستعادة هذا في مكان آمن الآن — لن يظهر مرة أخرى لأسباب أمنية.',
+  adminQuickAccessTitle: 'رابط دخول المدير الخاص بنقرة واحدة',
+  adminQuickAccessSub: 'احفظ هذا الرابط الخاص في جهازك للدخول الفوري دون عناء.',
+  copyAdminQuickLink: 'إنشاء ونسخ رابط دخول المدير',
+  revokeAllAdminAccess: 'إلغاء الجلسات والروابط الأخرى',
+  allAccessRevoked: 'تم إلغاء جميع الجلسات والروابط المحفوظة الأخرى بنجاح.',
+  activeSessionsCount: '{n} جلسات نشطة',
+  activeLinksCount: '{n} روابط مباشرة محفوظة',
+  hiddenEmailLabel: 'مخفي (البريد المعتمد للمدير)',
+  recoveryKeyUsePrompt: 'استخدم رمز الاستعادة الشخصي أو ADMIN_RECOVERY_KEY.',
 };
 
 export const ROLE_LABELS: Record<Role, [string, string]> = {

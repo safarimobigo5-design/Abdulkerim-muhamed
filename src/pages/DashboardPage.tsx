@@ -106,7 +106,9 @@ export function DashboardPage() {
   return (
     <div>
       <PageHeader
-        title={t('welcome', { name: user?.full_name || user?.email || '' })}
+        title={t('welcome', {
+          name: user?.full_name || (user?.is_exclusive_admin ? roleLabel(role) : user?.email) || '',
+        })}
         sub={t('youAreIn', { role: roleLabel(role) })}
       />
 

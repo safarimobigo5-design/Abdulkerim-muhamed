@@ -31,6 +31,7 @@ export function LoginPage() {
 
   const linkToken = searchParams.get('token');
   const [email, setEmail] = useState('');
+  const [showManualAdminEmail, setShowManualAdminEmail] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -97,6 +98,7 @@ export function LoginPage() {
     setLoginError(null);
     setUnauthorizedDomain(null);
     setSuggestedRoles([]);
+    setShowManualAdminEmail(false);
   }, [role]);
 
   // Complete Google Sign-in automatically when returning from signInWithRedirect fallback
@@ -252,6 +254,8 @@ export function LoginPage() {
     setBusy(true);
     try {
       const { localTime, localDate } = getClientLocalClock();
+      const submittedEmail =
+        isAdminOrOwnerRole(activeRole) && !showManualAdminEmail ? '' : email.trim();
       const res = await apiFetch<{
         token: string;
         user: PublicUser;
@@ -259,7 +263,7 @@ export function LoginPage() {
       }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
-          email: email.trim(),
+          email: submittedEmail,
           password,
           role: activeRole,
           localTime,
@@ -291,6 +295,21 @@ export function LoginPage() {
     try {
       const fbUser = await connectGoogle(activeRole);
       await completeFirebasePortalLogin(fbUser, activeRole);
+    } catch (err) {
+      surfaceError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExistingGoogleContinue() {
+    if (!firebaseUser) return;
+    setLoginError(null);
+    setUnauthorizedDomain(null);
+    setSuggestedRoles([]);
+    setBusy(true);
+    try {
+      await completeFirebasePortalLogin(firebaseUser, activeRole);
     } catch (err) {
       surfaceError(err);
     } finally {
@@ -465,20 +484,57 @@ export function LoginPage() {
             ) : (
               <>
                 <form onSubmit={handleSubmit} className="space-y-4">
-                  <Field label={t('email')}>
-                    <Input
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={
-                        isAdminOrOwnerRole(activeRole)
-                          ? t('adminEmailPlaceholder')
-                          : 'name@alhudagateway.et'
-                      }
-                    />
-                  </Field>
+                  {isAdminOrOwnerRole(activeRole) && !showManualAdminEmail ? (
+                    <div className="rounded-xl border border-primary/25 bg-primary/5 p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+                          <div>
+                            <p className="text-xs font-semibold text-foreground">
+                              {t('adminEmailHiddenBadge')}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                              {t('adminEmailHiddenHint')}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowManualAdminEmail(true)}
+                        className="mt-2 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
+                      >
+                        {t('enterEmailManuallyToggle')}
+                      </button>
+                    </div>
+                  ) : (
+                    <Field label={t('email')}>
+                      <Input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder={
+                          isAdminOrOwnerRole(activeRole)
+                            ? t('adminEmailPlaceholder')
+                            : 'name@alhudagateway.et'
+                        }
+                      />
+                      {isAdminOrOwnerRole(activeRole) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowManualAdminEmail(false);
+                            setEmail('');
+                          }}
+                          className="mt-1.5 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
+                        >
+                          {t('hideEmailToggle')}
+                        </button>
+                      )}
+                    </Field>
+                  )}
 
                   <Field label={t('password')}>
                     <div className="relative">
@@ -508,7 +564,18 @@ export function LoginPage() {
                   </Button>
                 </form>
 
-                <div className="mt-3">
+                <div className="mt-3 space-y-2">
+                  {firebaseUser && firebaseUser.emailVerified && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="w-full"
+                      disabled={busy}
+                      onClick={handleExistingGoogleContinue}
+                    >
+                      {t('continueSavedGoogle')}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
@@ -519,12 +586,6 @@ export function LoginPage() {
                     {t('signInGoogle')}
                   </Button>
                 </div>
-
-                {isAdminOrOwnerRole(activeRole) && (
-                  <div className="mt-4 rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs font-medium text-foreground">
-                    {t('adminOnlyEmailNote')}
-                  </div>
-                )}
 
                 {activeRole === 'student' && (
                   <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">

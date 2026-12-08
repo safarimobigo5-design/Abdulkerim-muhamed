@@ -89,6 +89,10 @@ export interface DatabaseState {
   centerMedia: CenterMediaItem[];
   centerComments: CenterComment[];
   adminFooterLocked?: boolean;
+  adminSecurity?: {
+    recoveryKeyHash?: string | null;
+    updatedAt?: string | null;
+  };
   quranBookmarks: Record<string, QuranBookmark>;
   quranStudySchedules: QuranStudentSchedule[];
 }
@@ -1387,6 +1391,7 @@ function createSeedState(): DatabaseState {
       },
     ],
     adminFooterLocked: false,
+    adminSecurity: { recoveryKeyHash: null, updatedAt: null },
     quranBookmarks: {},
     quranStudySchedules: [],
   };
@@ -1458,6 +1463,7 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.centerMedia) db.centerMedia = seed.centerMedia;
   if (!db.centerComments) db.centerComments = seed.centerComments;
   db.adminFooterLocked = false;
+  if (!db.adminSecurity) db.adminSecurity = { recoveryKeyHash: null, updatedAt: null };
   if (!db.quranBookmarks) db.quranBookmarks = {};
   if (!db.quranStudySchedules) db.quranStudySchedules = [];
   for (const st of db.students ?? []) {
@@ -1614,15 +1620,20 @@ export function saveDb(next?: DatabaseState): void {
   }
 }
 
-export function sanitizeAccount(a: AccountRecord): PublicUser {
+export function sanitizeAccount(
+  a: AccountRecord,
+  opts?: { maskExclusiveEmail?: boolean }
+): PublicUser {
+  const isExclusiveAdmin = isExclusiveAdminEmail(a.email);
   return {
     id: a.id,
-    email: a.email,
+    email: opts?.maskExclusiveEmail && isExclusiveAdmin ? 'protected-admin@hidden.local' : a.email,
     full_name: a.full_name,
     phone: a.phone,
     is_active: a.is_active,
     roles: a.roles,
     student_id: a.student_id ?? null,
+    is_exclusive_admin: isExclusiveAdmin,
     created_at: a.created_at,
   };
 }

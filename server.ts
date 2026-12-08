@@ -15,6 +15,7 @@ import {
   getCoachPresetClip,
   hasGeminiApiKey,
   isNooraniyaTileCached,
+  parseNooraniyaTimingMode,
   prioritizeFollowupCases,
   startLiveTranscriptionSession,
   verifyNooraniyaRecitationAudio,
@@ -22,14 +23,18 @@ import {
   type CoachPresetKind,
   type CoachVoiceId,
   type LiveTranscriptionHandle,
+  type NooraniyaTimingMode,
   type NooraniyaVoiceId,
 } from './server/ai.ts';
 import { QURAN_RECITERS, getQuranMeta, getQuranPage } from './server/quranService.ts';
 import {
   EXCLUSIVE_ADMIN_EMAIL,
+  generateAdminRecoveryCode,
+  hasAnyRecoveryKey,
+  hashRecoveryKey,
   isExclusiveAdminEmail,
   isRecoveryKeyConfigured,
-  verifyAdminRecoveryKey,
+  verifyAnyAdminRecoveryKey,
 } from './server/adminConfig.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_CHAPTERS } from './src/data/safinatChapters.ts';
@@ -115,8 +120,108 @@ function verifyPassword(password: string, stored: string): { ok: boolean; needsR
   return { ok, needsRehash: ok };
 }
 
-function createSessionToken(): string {
-  return crypto.randomBytes(24).toString('hex');
+const SESSION_SIGNING_SECRET =
+  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function passwordVersionTag(storedPassword: string): string {
+  return crypto.createHash('sha256').update(storedPassword || '', 'utf8').digest('hex').slice(0, 12);
+}
+
+function issueSessionToken(user: AccountRecord, role: Role): string {
+  const now = Date.now();
+  const payload = {
+    uid: user.id,
+    role,
+    pv: passwordVersionTag(user.password),
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+    jti: crypto.randomBytes(8).toString('hex'),
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SIGNING_SECRET).update(b64).digest('base64url');
+  return `v2.${b64}.${sig}`;
+}
+
+function registerSession(db: ReturnType<typeof loadDb>, account: AccountRecord, role: Role): string {
+  const now = Date.now();
+  for (const [k, s] of Object.entries(db.sessions)) {
+    const createdMs = Date.parse(s.createdAt);
+    if (!Number.isFinite(createdMs) || now - createdMs > SESSION_TTL_MS) {
+      delete db.sessions[k];
+    }
+  }
+  const sameRoleEntries = Object.entries(db.sessions)
+    .filter(([, s]) => s.userId === account.id && s.role === role)
+    .sort((a, b) => (a[1].createdAt < b[1].createdAt ? -1 : 1));
+  while (sameRoleEntries.length >= 8) {
+    const oldest = sameRoleEntries.shift();
+    if (oldest) delete db.sessions[oldest[0]];
+  }
+  const token = issueSessionToken(account, role);
+  db.sessions[token] = { userId: account.id, role, createdAt: new Date(now).toISOString() };
+  return token;
+}
+
+function resolveSessionFromToken(
+  db: ReturnType<typeof loadDb>,
+  token: string | null | undefined
+): { user: AccountRecord; role?: Role; issuedAtMs: number } | null {
+  if (!token) return null;
+  const sess = db.sessions[token];
+  if (sess) {
+    const user = db.accounts.find((a) => a.id === sess.userId && a.is_active);
+    if (!user) return null;
+    const createdMs = Date.parse(sess.createdAt);
+    if (!Number.isFinite(createdMs) || Date.now() - createdMs > SESSION_TTL_MS) {
+      delete db.sessions[token];
+      return null;
+    }
+    if (user.sessions_revoked_before && createdMs < user.sessions_revoked_before) {
+      delete db.sessions[token];
+      return null;
+    }
+    return { user, role: sess.role, issuedAtMs: createdMs };
+  }
+  if (!token.startsWith('v2.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, b64, sig] = parts;
+  if (!b64 || !sig) return null;
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SIGNING_SECRET)
+      .update(b64)
+      .digest('base64url');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    const actualBuf = Buffer.from(sig, 'utf8');
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      return null;
+    }
+    const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as {
+      uid?: string;
+      role?: Role;
+      pv?: string;
+      iat?: number;
+      exp?: number;
+    };
+    if (!payload.uid || typeof payload.exp !== 'number' || typeof payload.iat !== 'number') {
+      return null;
+    }
+    if (Date.now() > payload.exp) return null;
+    const user = db.accounts.find((a) => a.id === payload.uid && a.is_active);
+    if (!user) return null;
+    if (payload.pv !== passwordVersionTag(user.password)) return null;
+    if (user.sessions_revoked_before && payload.iat < user.sessions_revoked_before) return null;
+    db.sessions[token] = {
+      userId: user.id,
+      role: payload.role,
+      createdAt: new Date(payload.iat).toISOString(),
+    };
+    return { user, role: payload.role, issuedAtMs: payload.iat };
+  } catch {
+    return null;
+  }
 }
 
 function hashStudentLinkToken(rawToken: string): string {
@@ -349,16 +454,12 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     return;
   }
   const db = loadDb();
-  const sess = db.sessions[token];
-  if (!sess) {
+  const resolved = resolveSessionFromToken(db, token);
+  if (!resolved) {
     res.status(401).json({ error: 'Session expired' });
     return;
   }
-  const user = db.accounts.find((a) => a.id === sess.userId);
-  if (!user || !user.is_active) {
-    res.status(401).json({ error: 'Account inactive or missing' });
-    return;
-  }
+  const user = resolved.user;
   const requestedRole = (req.headers['x-active-role'] as string | undefined) || (req.query.role as string | undefined);
   if (isValidRole(requestedRole)) {
     if (!user.roles.includes(requestedRole)) {
@@ -372,6 +473,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     req.activeRole = requestedRole;
   } else {
     const fallbackRole =
+      (resolved.role && user.roles.includes(resolved.role) ? resolved.role : undefined) ??
       user.roles.find((r) => !isAdminOrOwnerRole(r) || isExclusiveAdminEmail(user.email)) ??
       user.roles[0];
     if (isAdminOrOwnerRole(fallbackRole) && !isExclusiveAdminEmail(user.email)) {
@@ -1444,6 +1546,11 @@ async function startServer() {
   });
 
   app.post('/api/auth/login', (req, res) => {
+    const ipKey = `login:${(req.ip || req.socket?.remoteAddress || 'unknown').toString()}`;
+    if (!checkStudentLinkRateLimit(ipKey)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+      return;
+    }
     const { email, password, role, localTime, localDate } = req.body as {
       email?: string;
       password?: string;
@@ -1456,9 +1563,14 @@ async function startServer() {
       return;
     }
     const db = loadDb();
-    const cleanEmail = (email ?? '').trim().toLowerCase();
-    if (isAdminOrOwnerRole(role) && !isExclusiveAdminEmail(cleanEmail)) {
+    const typedEmail = (email ?? '').trim().toLowerCase();
+    if (isAdminOrOwnerRole(role) && typedEmail && !isExclusiveAdminEmail(typedEmail)) {
       res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const cleanEmail = isAdminOrOwnerRole(role) ? typedEmail || EXCLUSIVE_ADMIN_EMAIL : typedEmail;
+    if (!cleanEmail) {
+      res.status(400).json({ error: 'Email required' });
       return;
     }
     const account = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
@@ -1478,6 +1590,7 @@ async function startServer() {
       res.status(403).json({ error: 'WRONG_ROLE', allowedRoles: account.roles });
       return;
     }
+    studentLinkAttempts.delete(ipKey);
     if (pwCheck.needsRehash && typeof password === 'string') {
       account.password = hashPassword(password);
     }
@@ -1485,14 +1598,14 @@ async function startServer() {
     if (role === 'student') {
       assignedMeeting = ensureStudentAssignedAndCheckLink(db, account, localTime, localDate).assignment;
     }
-    const token = createSessionToken();
-    for (const [k, s] of Object.entries(db.sessions)) {
-      if (s.userId === account.id && s.role === role) delete db.sessions[k];
-    }
-    db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
+    const token = registerSession(db, account, role);
     activateLiveStreamForManager(db, account, role);
     saveDb();
-    res.json({ token, user: sanitizeAccount(account), assignedMeeting });
+    res.json({
+      token,
+      user: sanitizeAccount(account, { maskExclusiveEmail: isAdminOrOwnerRole(role) }),
+      assignedMeeting,
+    });
   });
 
   function completePortalLinkLogin(req: Request, res: Response, requireStudentOnly: boolean) {
@@ -1575,22 +1688,14 @@ async function startServer() {
       assignedMeeting = ensureStudentAssignedAndCheckLink(db, account, localTime, localDate).assignment;
     }
 
-    const sessionToken = createSessionToken();
-    for (const [k, s] of Object.entries(db.sessions)) {
-      if (s.userId === account.id && s.role === resolvedRole) delete db.sessions[k];
-    }
-    db.sessions[sessionToken] = {
-      userId: account.id,
-      role: resolvedRole,
-      createdAt: new Date().toISOString(),
-    };
+    const sessionToken = registerSession(db, account, resolvedRole);
     activateLiveStreamForManager(db, account, resolvedRole);
     matched.use_count += 1;
     matched.last_used_at = new Date().toISOString();
     saveDb();
     res.json({
       token: sessionToken,
-      user: sanitizeAccount(account),
+      user: sanitizeAccount(account, { maskExclusiveEmail: isAdminOrOwnerRole(resolvedRole) }),
       role: resolvedRole,
       assignedMeeting,
     });
@@ -1671,14 +1776,14 @@ async function startServer() {
         assignedMeeting = ensureStudentAssignedAndCheckLink(db, account, localTime, localDate).assignment;
       }
 
-      const token = createSessionToken();
-      for (const [k, s] of Object.entries(db.sessions)) {
-        if (s.userId === account.id && s.role === role) delete db.sessions[k];
-      }
-      db.sessions[token] = { userId: account.id, role, createdAt: new Date().toISOString() };
+      const token = registerSession(db, account, role);
       activateLiveStreamForManager(db, account, role);
       saveDb();
-      res.json({ token, user: sanitizeAccount(account), assignedMeeting });
+      res.json({
+        token,
+        user: sanitizeAccount(account, { maskExclusiveEmail: isAdminOrOwnerRole(role) }),
+        assignedMeeting,
+      });
     } catch {
       res.status(500).json({ error: 'Unable to verify Firebase sign-in' });
     }
@@ -1700,7 +1805,12 @@ async function startServer() {
   });
 
   app.get('/api/auth/reset-options', (_req, res) => {
-    res.json({ recoveryKeyConfigured: isRecoveryKeyConfigured() });
+    const db = loadDb();
+    res.json({
+      recoveryKeyConfigured: hasAnyRecoveryKey(db.adminSecurity?.recoveryKeyHash),
+      hasEnvRecoveryKey: isRecoveryKeyConfigured(),
+      hasPersonalRecoveryKey: Boolean(db.adminSecurity?.recoveryKeyHash),
+    });
   });
 
   app.post('/api/auth/reset-password', async (req, res) => {
@@ -1710,18 +1820,25 @@ async function startServer() {
       return;
     }
 
-    const { email, newPassword, currentPassword, idToken, recoveryKey } = req.body as {
+    const { email, newPassword, currentPassword, idToken, recoveryKey, role: requestedResetRole } = req.body as {
       email?: string;
       newPassword?: string;
       currentPassword?: string;
       idToken?: string;
       recoveryKey?: string;
+      role?: string;
     };
-    if (!email?.trim()) {
+    const typedEmail = (email ?? '').trim().toLowerCase();
+    const isAdminContext = isValidRole(requestedResetRole) && isAdminOrOwnerRole(requestedResetRole);
+    if (isAdminContext && typedEmail && !isExclusiveAdminEmail(typedEmail)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const cleanEmail = isAdminContext ? typedEmail || EXCLUSIVE_ADMIN_EMAIL : typedEmail;
+    if (!cleanEmail) {
       res.status(400).json({ error: 'Email required' });
       return;
     }
-    const cleanEmail = email.trim().toLowerCase();
 
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
       res.status(400).json({ error: 'Password must be at least 8 characters' });
@@ -1732,14 +1849,21 @@ async function startServer() {
     const acc = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
 
     let authorized = false;
+    let sessionUserForRefresh: { user: AccountRecord; role: Role } | null = null;
     const currentBearerToken = getToken(req);
 
     // Path 1: Google ID token ownership verification
     if (typeof idToken === 'string' && idToken.length >= 20) {
       try {
         const fbUser = await verifyFirebaseIdToken(idToken);
-        if (fbUser && fbUser.emailVerified && fbUser.email === cleanEmail) {
-          authorized = true;
+        if (fbUser && fbUser.emailVerified) {
+          if (isAdminContext && !isExclusiveAdminEmail(fbUser.email)) {
+            res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+            return;
+          }
+          if (fbUser.email === cleanEmail) {
+            authorized = true;
+          }
         }
       } catch {
         authorized = false;
@@ -1748,15 +1872,15 @@ async function startServer() {
 
     // Path 2: Active authenticated session (matching user with current password, or Admin/Owner session)
     if (!authorized && currentBearerToken) {
-      const sess = db.sessions[currentBearerToken];
-      const sessionUser = sess ? db.accounts.find((a) => a.id === sess.userId && a.is_active) : undefined;
+      const resolved = resolveSessionFromToken(db, currentBearerToken);
+      const sessionUser = resolved?.user;
       if (sessionUser) {
         const requestedRole = req.headers['x-active-role'] as string | undefined;
         const effectiveRole =
           isValidRole(requestedRole) && sessionUser.roles.includes(requestedRole)
             ? requestedRole
-            : sess?.role && isValidRole(sess.role) && sessionUser.roles.includes(sess.role)
-            ? sess.role
+            : resolved?.role && isValidRole(resolved.role) && sessionUser.roles.includes(resolved.role)
+            ? resolved.role
             : sessionUser.roles[0];
         const isAuthenticatedExclusiveAdmin =
           isExclusiveAdminEmail(sessionUser.email) &&
@@ -1764,6 +1888,9 @@ async function startServer() {
 
         if (perms.createAccounts(effectiveRole) || (acc && acc.id === sessionUser.id && isAuthenticatedExclusiveAdmin)) {
           authorized = true;
+          if (acc && acc.id === sessionUser.id) {
+            sessionUserForRefresh = { user: acc, role: effectiveRole };
+          }
         } else if (
           acc &&
           acc.id === sessionUser.id &&
@@ -1771,17 +1898,19 @@ async function startServer() {
           verifyPassword(currentPassword, acc.password).ok
         ) {
           authorized = true;
+          sessionUserForRefresh = { user: acc, role: effectiveRole };
         }
       }
     }
 
-    // Path 3: Server-configured ADMIN_RECOVERY_KEY for the exclusive admin email
+    // Path 3: Configured ADMIN_RECOVERY_KEY or personal hashed recovery code for exclusive admin
     if (!authorized && typeof recoveryKey === 'string' && recoveryKey.trim()) {
-      if (!isRecoveryKeyConfigured()) {
+      const personalHash = db.adminSecurity?.recoveryKeyHash;
+      if (!hasAnyRecoveryKey(personalHash)) {
         res.status(400).json({ error: 'RECOVERY_KEY_NOT_CONFIGURED' });
         return;
       }
-      if (!isExclusiveAdminEmail(cleanEmail) || !verifyAdminRecoveryKey(recoveryKey)) {
+      if (!isExclusiveAdminEmail(cleanEmail) || !verifyAnyAdminRecoveryKey(recoveryKey, personalHash)) {
         res.status(401).json({ error: 'RECOVERY_KEY_INVALID' });
         return;
       }
@@ -1799,18 +1928,132 @@ async function startServer() {
     }
 
     acc.password = hashPassword(newPassword);
-    // Revoke other active sessions on password reset so stale tokens cannot persist
+    acc.sessions_revoked_before = Date.now();
     for (const [tok, sess] of Object.entries(db.sessions)) {
-      if (sess.userId === acc.id && tok !== currentBearerToken) {
+      if (sess.userId === acc.id) {
         delete db.sessions[tok];
       }
     }
+    const refreshedToken = sessionUserForRefresh
+      ? registerSession(db, sessionUserForRefresh.user, sessionUserForRefresh.role)
+      : undefined;
     saveDb();
-    res.json({ ok: true });
+    res.json({ ok: true, ...(refreshedToken ? { token: refreshedToken } : {}) });
+  });
+
+  app.get('/api/auth/admin-security', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const role = req.activeRole!;
+    if (!isAdminOrOwnerRole(role) || !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const db = loadDb();
+    const now = Date.now();
+    const activeSessionCount = Object.values(db.sessions).filter(
+      (s) => s.userId === user.id && Number.isFinite(Date.parse(s.createdAt)) && now - Date.parse(s.createdAt) <= SESSION_TTL_MS
+    ).length;
+    const activeLinkCount = db.studentLoginLinks.filter(
+      (l) => l.user_id === user.id && !l.revoked && Date.parse(l.expires_at) > now
+    ).length;
+    res.json({
+      hasPersonalRecoveryKey: Boolean(db.adminSecurity?.recoveryKeyHash),
+      hasEnvRecoveryKey: isRecoveryKeyConfigured(),
+      recoveryUpdatedAt: db.adminSecurity?.updatedAt ?? null,
+      activeSessionCount,
+      activeLinkCount,
+    });
+  });
+
+  app.post('/api/auth/admin-security/password', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const role = req.activeRole!;
+    if (!isAdminOrOwnerRole(role) || !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const { newPassword, revokeOtherSessions } = req.body as {
+      newPassword?: string;
+      revokeOtherSessions?: boolean;
+    };
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      res.status(400).json({ error: 'Password must be at least 8 characters' });
+      return;
+    }
+    const db = loadDb();
+    const acc = db.accounts.find((a) => a.id === user.id);
+    if (!acc) {
+      res.status(404).json({ error: 'Account not found' });
+      return;
+    }
+    acc.password = hashPassword(newPassword);
+    acc.sessions_revoked_before = Date.now();
+    const currentTok = getToken(req);
+    for (const [tok, sess] of Object.entries(db.sessions)) {
+      if (sess.userId === acc.id && (revokeOtherSessions !== false || tok === currentTok)) {
+        delete db.sessions[tok];
+      }
+    }
+    const nextToken = registerSession(db, acc, role);
+    saveDb();
+    res.json({ ok: true, token: nextToken });
+  });
+
+  app.post('/api/auth/admin-security/recovery-key', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const role = req.activeRole!;
+    if (!isAdminOrOwnerRole(role) || !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const { customCode, autoGenerate } = req.body as {
+      customCode?: string;
+      autoGenerate?: boolean;
+    };
+    let plainCode = (customCode ?? '').trim();
+    if (autoGenerate || !plainCode) {
+      plainCode = generateAdminRecoveryCode();
+    } else if (plainCode.length < 8) {
+      res.status(400).json({ error: 'Recovery code must be at least 8 characters' });
+      return;
+    }
+    const db = loadDb();
+    const updatedAt = new Date().toISOString();
+    db.adminSecurity = {
+      recoveryKeyHash: hashRecoveryKey(plainCode),
+      updatedAt,
+    };
+    saveDb();
+    res.json({
+      ok: true,
+      generatedCode: plainCode,
+      recoveryUpdatedAt: updatedAt,
+      hasPersonalRecoveryKey: true,
+    });
+  });
+
+  app.post('/api/auth/admin-security/revoke-all', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const role = req.activeRole!;
+    if (!isAdminOrOwnerRole(role) || !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const db = loadDb();
+    revokeUserLinksAndSessions(db, { userId: user.id, allRoles: true });
+    const acc = db.accounts.find((a) => a.id === user.id);
+    if (acc) {
+      acc.sessions_revoked_before = Date.now();
+    }
+    const nextToken = acc ? registerSession(db, acc, role) : undefined;
+    saveDb();
+    res.json({ ok: true, ...(nextToken ? { token: nextToken } : {}) });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
-    res.json({ user: sanitizeAccount(req.authUser!) });
+    res.json({
+      user: sanitizeAccount(req.authUser!, { maskExclusiveEmail: isAdminOrOwnerRole(req.activeRole!) }),
+    });
   });
 
   // Bootstrap shared lookups + dashboard summary
@@ -1858,8 +2101,8 @@ async function startServer() {
 
     pruneLiveBroadcastState();
     res.json({
-      user: sanitizeAccount(user),
-      people: db.accounts.map(sanitizeAccount),
+      user: sanitizeAccount(user, { maskExclusiveEmail: isAdminOrOwnerRole(role) }),
+      people: db.accounts.map((a) => sanitizeAccount(a, { maskExclusiveEmail: true })),
       groups: db.groups,
       courses: db.courses,
       leaveReasons: db.leaveReasons,
@@ -2103,7 +2346,7 @@ async function startServer() {
     }
     const db = loadDb();
     res.json({
-      users: db.accounts.map(sanitizeAccount),
+      users: db.accounts.map((a) => sanitizeAccount(a, { maskExclusiveEmail: true })),
       students: db.students,
     });
   });
@@ -2198,7 +2441,10 @@ async function startServer() {
       }
       if (validRoles.length > 0) acc.roles = validRoles;
     }
-    if (password && password.length >= 8) acc.password = hashPassword(password);
+    if (password && password.length >= 8) {
+      acc.password = hashPassword(password);
+      acc.sessions_revoked_before = Date.now();
+    }
     if (student_id !== undefined) {
       acc.student_id = student_id || null;
       if (student_id) {
@@ -2210,7 +2456,7 @@ async function startServer() {
       revokeUserLinksAndSessions(db, { userId: acc.id, allRoles: true });
     }
     saveDb();
-    res.json({ user: sanitizeAccount(acc) });
+    res.json({ user: sanitizeAccount(acc, { maskExclusiveEmail: true }) });
   });
 
   app.delete('/api/users/:id', requireAuth, (req: AuthedRequest, res) => {
@@ -3594,7 +3840,7 @@ async function startServer() {
 
     const staffUsers = db.accounts
       .filter((a) => a.roles.some((r) => ['admin', 'finance', 'supervisor', 'operator', 'media_officer', 'qa'].includes(r)))
-      .map(sanitizeAccount);
+      .map((a) => sanitizeAccount(a, { maskExclusiveEmail: true }));
 
     if (canViewAll) {
       res.json({
@@ -3608,7 +3854,7 @@ async function startServer() {
     }
 
     res.json({
-      staffUsers: [sanitizeAccount(user)],
+      staffUsers: [sanitizeAccount(user, { maskExclusiveEmail: true })],
       salaries: db.salaries.filter((s) => s.user_id === user.id),
       adjustments: db.payrollAdjustments.filter((a) => a.user_id === user.id),
       settings: db.payrollSettings,
@@ -6556,9 +6802,9 @@ async function startServer() {
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const db = loadDb();
-    const sess = token ? db.sessions[token] : undefined;
+    const resolved = resolveSessionFromToken(db, token);
     const rawKey = typeof req.query.learnerKey === 'string' ? req.query.learnerKey.trim() : '';
-    const key = sess?.userId ? `user:${sess.userId}` : rawKey ? `guest:${rawKey.slice(0, 80)}` : '';
+    const key = resolved?.user?.id ? `user:${resolved.user.id}` : rawKey ? `guest:${rawKey.slice(0, 80)}` : '';
     if (!key) {
       res.json({ bookmark: null });
       return;
@@ -6570,10 +6816,10 @@ async function startServer() {
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const db = loadDb();
-    const sess = token ? db.sessions[token] : undefined;
+    const resolved = resolveSessionFromToken(db, token);
     const body = (req.body ?? {}) as Partial<QuranBookmark> & { learnerKey?: string };
     const rawKey = typeof body.learnerKey === 'string' ? body.learnerKey.trim() : '';
-    const key = sess?.userId ? `user:${sess.userId}` : rawKey ? `guest:${rawKey.slice(0, 80)}` : '';
+    const key = resolved?.user?.id ? `user:${resolved.user.id}` : rawKey ? `guest:${rawKey.slice(0, 80)}` : '';
     if (!key) {
       res.status(400).json({ error: 'learnerKey is required' });
       return;
@@ -6856,11 +7102,12 @@ async function startServer() {
       rawVoice === 'Kore'
         ? rawVoice
         : 'Charon';
+    const mode: NooraniyaTimingMode = parseNooraniyaTimingMode(req.query.mode);
     if (!text) {
       res.status(400).json({ error: 'text query param required' });
       return;
     }
-    if (!isNooraniyaTileCached(text, voice)) {
+    if (!isNooraniyaTileCached(text, voice, mode)) {
       const ipKey = req.ip || 'unknown';
       if (!checkNooraniyaAudioRateLimit(ipKey)) {
         res.status(429).json({ error: 'Too many uncached audio requests. Please wait a moment.' });
@@ -6868,7 +7115,7 @@ async function startServer() {
       }
     }
     try {
-      const audio = await generateNooraniyaTileSpeech({ text, voice });
+      const audio = await generateNooraniyaTileSpeech({ text, voice, mode });
       const buf = Buffer.from(audio.audioBase64, 'base64');
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
       res.setHeader('Content-Length', String(buf.length));
@@ -6882,7 +7129,7 @@ async function startServer() {
   });
 
   app.post('/api/nooraniya/speak', async (req, res) => {
-    const body = (req.body ?? {}) as { text?: string; voice?: string };
+    const body = (req.body ?? {}) as { text?: string; voice?: string; mode?: string };
     const text = typeof body.text === 'string' ? body.text.trim().slice(0, 260) : '';
     const voice: NooraniyaVoiceId =
       body.voice === 'Charon' ||
@@ -6892,11 +7139,12 @@ async function startServer() {
       body.voice === 'Kore'
         ? body.voice
         : 'Charon';
+    const mode: NooraniyaTimingMode = parseNooraniyaTimingMode(body.mode);
     if (!text) {
       res.status(400).json({ error: 'text is required' });
       return;
     }
-    if (!isNooraniyaTileCached(text, voice)) {
+    if (!isNooraniyaTileCached(text, voice, mode)) {
       const ipKey = req.ip || 'unknown';
       if (!checkNooraniyaAudioRateLimit(ipKey)) {
         res.status(429).json({ error: 'Too many audio requests. Please wait a moment.' });
@@ -6904,7 +7152,7 @@ async function startServer() {
       }
     }
     try {
-      const audio = await generateNooraniyaTileSpeech({ text, voice });
+      const audio = await generateNooraniyaTileSpeech({ text, voice, mode });
       res.json(audio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -7887,17 +8135,17 @@ async function startServer() {
 
     let client: WsLiveClient | null = null;
     if (token) {
-      const sess = db.sessions[token];
-      const user = sess ? db.accounts.find((a) => a.id === sess.userId && a.is_active) : undefined;
-      if (!sess || !user) {
+      const resolved = resolveSessionFromToken(db, token);
+      const user = resolved?.user;
+      if (!resolved || !user) {
         ws.close(1008, 'Unauthorized');
         return;
       }
       const resolvedRole: Role =
         isValidRole(reqRoleParam) && user.roles.includes(reqRoleParam)
           ? reqRoleParam
-          : sess.role && user.roles.includes(sess.role)
-            ? sess.role
+          : resolved.role && user.roles.includes(resolved.role)
+            ? resolved.role
             : user.roles[0];
       if (isAdminOrOwnerRole(resolvedRole) && !isExclusiveAdminEmail(user.email)) {
         ws.close(1008, 'Forbidden');

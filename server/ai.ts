@@ -47,6 +47,147 @@ function ensurePlayableWavBase64(rawBase64: string, rawMimeType?: string): { aud
   return { audioBase64: wavBuf.toString('base64'), mimeType: 'audio/wav' };
 }
 
+function buildWavFromPcm16Mono(pcmSamples: Int16Array, sampleRate: number): Buffer {
+  const dataSize = pcmSamples.length * 2;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+  const pcmBuf = Buffer.allocUnsafe(dataSize);
+  for (let i = 0; i < pcmSamples.length; i += 1) {
+    pcmBuf.writeInt16LE(pcmSamples[i], i * 2);
+  }
+  return Buffer.concat([header, pcmBuf]);
+}
+
+function cleanNooraniyaWavBase64(
+  wavBase64: string,
+  opts: { maxGapMs?: number; keepGapMs?: number } = {}
+): { audioBase64: string; mimeType: string; durationSec: number } {
+  const buf = Buffer.from(wavBase64, 'base64');
+  if (buf.length < 44 || buf.slice(0, 4).toString('ascii') !== 'RIFF' || buf.slice(8, 12).toString('ascii') !== 'WAVE') {
+    return { audioBase64: wavBase64, mimeType: 'audio/wav', durationSec: 0 };
+  }
+
+  let sampleRate = 24000;
+  let numChannels = 1;
+  let bitsPerSample = 16;
+  let audioFormat = 1;
+  let dataStart = -1;
+  let dataLength = 0;
+
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.slice(offset, offset + 4).toString('ascii');
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    const bodyStart = offset + 8;
+    const bodyEnd = Math.min(buf.length, bodyStart + chunkSize);
+    if (chunkId === 'fmt ' && chunkSize >= 16 && bodyStart + 16 <= buf.length) {
+      audioFormat = buf.readUInt16LE(bodyStart);
+      numChannels = buf.readUInt16LE(bodyStart + 2);
+      sampleRate = buf.readUInt32LE(bodyStart + 4);
+      bitsPerSample = buf.readUInt16LE(bodyStart + 14);
+    } else if (chunkId === 'data') {
+      dataStart = bodyStart;
+      dataLength = Math.max(0, bodyEnd - bodyStart);
+      break;
+    }
+    const paddedSize = chunkSize + (chunkSize % 2);
+    offset = bodyStart + paddedSize;
+  }
+
+  if (dataStart < 0 || dataLength < 4 || audioFormat !== 1 || numChannels !== 1 || bitsPerSample !== 16) {
+    return { audioBase64: wavBase64, mimeType: 'audio/wav', durationSec: 0 };
+  }
+
+  const totalSamples = Math.floor(dataLength / 2);
+  const samples = new Int16Array(totalSamples);
+  for (let i = 0; i < totalSamples; i += 1) {
+    samples[i] = buf.readInt16LE(dataStart + i * 2);
+  }
+
+  const activeThreshold = 240;
+  let firstActive = -1;
+  let lastActive = -1;
+  for (let i = 0; i < totalSamples; i += 1) {
+    if (Math.abs(samples[i]) >= activeThreshold) {
+      if (firstActive < 0) firstActive = i;
+      lastActive = i;
+    }
+  }
+
+  if (firstActive < 0 || lastActive <= firstActive) {
+    return {
+      audioBase64: wavBase64,
+      mimeType: 'audio/wav',
+      durationSec: Number((totalSamples / sampleRate).toFixed(3)),
+    };
+  }
+
+  const leadPad = Math.round(sampleRate * 0.018);
+  const tailPad = Math.round(sampleRate * 0.045);
+  const sliceStart = Math.max(0, firstActive - leadPad);
+  const sliceEnd = Math.min(totalSamples - 1, lastActive + tailPad);
+
+  const maxGapSamples = Math.round(sampleRate * ((opts.maxGapMs ?? 150) / 1000));
+  const keepGapSamples = Math.round(sampleRate * ((opts.keepGapMs ?? 110) / 1000));
+  const silenceFloor = 175;
+
+  const outList: number[] = [];
+  let silentRun = 0;
+  for (let i = sliceStart; i <= sliceEnd; i += 1) {
+    const s = samples[i];
+    if (Math.abs(s) < silenceFloor) {
+      silentRun += 1;
+      if (silentRun <= keepGapSamples) {
+        outList.push(s);
+      }
+    } else {
+      if (silentRun > maxGapSamples && outList.length > 0) {
+        // Already clamped excess internal silence cleanly
+      } else if (silentRun > keepGapSamples && silentRun <= maxGapSamples) {
+        // Restore short natural pauses up to maxGapSamples
+        const restoreCount = silentRun - keepGapSamples;
+        const backStart = i - restoreCount;
+        for (let r = backStart; r < i; r += 1) {
+          outList.push(samples[r]);
+        }
+      }
+      silentRun = 0;
+      outList.push(s);
+    }
+  }
+
+  const trimmed = new Int16Array(outList.length);
+  for (let i = 0; i < outList.length; i += 1) {
+    trimmed[i] = outList[i];
+  }
+  const fadeSamples = Math.min(Math.round(sampleRate * 0.004), Math.floor(trimmed.length / 4));
+  for (let i = 0; i < fadeSamples; i += 1) {
+    const factor = i / Math.max(1, fadeSamples);
+    trimmed[i] = Math.round(trimmed[i] * factor);
+    const tailIdx = trimmed.length - 1 - i;
+    trimmed[tailIdx] = Math.round(trimmed[tailIdx] * factor);
+  }
+
+  const cleanWav = buildWavFromPcm16Mono(trimmed, sampleRate);
+  return {
+    audioBase64: cleanWav.toString('base64'),
+    mimeType: 'audio/wav',
+    durationSec: Number((trimmed.length / sampleRate).toFixed(3)),
+  };
+}
+
 const SAFINAT_COMPACT_INDEX = SAFINAT_CHAPTERS.map(
   (ch) =>
     `- ${ch.id} (${ch.title} / ${ch.arabicTitle}): ${ch.sections.map((s) => `${s.id}:${s.title}`).join(', ')}`
@@ -1382,6 +1523,129 @@ const NOORANIYA_CACHE_DIR = path.resolve(process.cwd(), 'data', 'nooraniya-audio
 
 export type NooraniyaVoiceId = 'Charon' | 'Kore' | 'Fenrir' | 'Aoede' | 'Zephyr';
 
+export type NooraniyaTimingMode =
+  | 'letter'
+  | 'harakah'
+  | 'madd2'
+  | 'madd6'
+  | 'sukoon'
+  | 'shaddah'
+  | 'tajweed'
+  | 'spelling';
+
+export function parseNooraniyaTimingMode(raw: unknown): NooraniyaTimingMode {
+  if (
+    raw === 'letter' ||
+    raw === 'harakah' ||
+    raw === 'madd2' ||
+    raw === 'madd6' ||
+    raw === 'sukoon' ||
+    raw === 'shaddah' ||
+    raw === 'tajweed' ||
+    raw === 'spelling'
+  ) {
+    return raw;
+  }
+  return 'letter';
+}
+
+function getNooraniyaTimingSpec(mode: NooraniyaTimingMode, text: string): {
+  style: string;
+  liveInstruction: string;
+  maxExpectedSec: number;
+  maxGapMs: number;
+  keepGapMs: number;
+} {
+  const words = text.split(/\s+/).filter(Boolean).length;
+  switch (mode) {
+    case 'harakah':
+      return {
+        style:
+          'Crisp Al-Qaida Al-Nooraniya teacher: pronounce short Fatha, Kasra, Damma, and Tanween strictly 1 short beat (~0.25s per syllable) with zero vowel dragging and brief clean breaks',
+        liveInstruction:
+          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce the short Harakat/Tanween crisply in 1 short beat each (~0.25s per syllable) without elongating vowels. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(2.8, 0.85 + words * 0.42),
+        maxGapMs: 130,
+        keepGapMs: 90,
+      };
+    case 'madd2':
+      return {
+        style:
+          'Clear standard Arabic pronunciation, read once crisply at normal speaking speed with a light natural 2-count long vowel and zero singing or extra dragging',
+        liveInstruction:
+          'You are a Classical Arabic teacher. Read once crisply at normal speaking speed without singing or over-stretching the final vowel. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(2.6, 0.9 + words * 0.48),
+        maxGapMs: 135,
+        keepGapMs: 95,
+      };
+    case 'madd6':
+      return {
+        style:
+          'Clear Classical Arabic teacher pronouncing Huruf Muqattaat with a measured ~2-second hold on stretched letters cleanly once without singing or dragging beyond 2.5 seconds',
+        liveInstruction:
+          'You are a Classical Arabic teacher. Pronounce Huruf Muqattaat / Madd Lazim with a measured ~2-second hold per stretched letter cleanly once without excess dragging. Speak only the Arabic text.',
+        maxExpectedSec: words >= 2 ? Math.min(5.8, 1.4 + words * 1.35) : 3.2,
+        maxGapMs: 160,
+        keepGapMs: 115,
+      };
+    case 'sukoon':
+      return {
+        style:
+          'Crisp Al-Qaida Al-Nooraniya teacher for Sukoon and Qalqalah: keep short vowels 1 beat, settle cleanly on Sukoon with light Qalqalah bounce and zero vowel dragging',
+        liveInstruction:
+          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce Sukoon/Qalqalah examples crisply without stretching preceding vowels. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(3.3, 0.9 + words * 0.5),
+        maxGapMs: 135,
+        keepGapMs: 95,
+      };
+    case 'shaddah':
+      return {
+        style:
+          'Clear Al-Qaida Al-Nooraniya teacher for Shaddah and Ghunnah: articulate the doubled letter cleanly (2-beat Ghunnah only on doubled Noon/Meem) at a steady crisp pace with no extra vowel stretch',
+        liveInstruction:
+          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce the Shaddah cleanly with 2 beats only on Noon/Meem Ghunnah and crisp short vowels. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(3.6, 1.0 + words * 0.55),
+        maxGapMs: 140,
+        keepGapMs: 100,
+      };
+    case 'tajweed':
+      return {
+        style:
+          'Clear, steady Classical Arabic teacher pronouncing each Quranic word or phrase cleanly and concisely at natural speech speed without singing or dragging pausal endings',
+        liveInstruction:
+          'You are a Classical Arabic teacher. Read the Quranic word or phrase concisely at natural speech pace without singing or over-dragging pausal endings. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(6.8, 1.2 + words * 0.8),
+        maxGapMs: 175,
+        keepGapMs: 120,
+      };
+    case 'spelling':
+      return {
+        style:
+          'Brisk Al-Qaida Al-Nooraniya spelling (Hijaa) teacher: read the letter name, harakah label, and final sound smoothly in one concise flow without long gaps or dragging',
+        liveInstruction:
+          'You are an Al-Qaida Al-Nooraniya spelling teacher. Read the concise Arabic Hijaa spelling briskly and smoothly with short pauses. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(6.2, 1.3 + words * 0.55),
+        maxGapMs: 145,
+        keepGapMs: 105,
+      };
+    case 'letter':
+    default:
+      return {
+        style:
+          'Crisp Al-Qaida Al-Nooraniya teacher pronouncing the Arabic letter name ONCE clearly in ~0.8 to 1.4 seconds total, zero repetition and no singing or over-stretching',
+        liveInstruction:
+          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce the single Arabic letter name once cleanly in ~1 second without dragging or repeating it. Speak only the Arabic text.',
+        maxExpectedSec: words >= 2 ? 2.4 : 1.85,
+        maxGapMs: 135,
+        keepGapMs: 95,
+      };
+  }
+}
+
+function buildNooraniyaCacheKey(voice: string, mode: NooraniyaTimingMode, cleanText: string): string {
+  return `nr5|${voice}|${mode}|${cleanText}`;
+}
+
 function resolveGeminiTtsVoice(voice: NooraniyaVoiceId): 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr' {
   if (voice === 'Charon') return 'Charon';
   if (voice === 'Fenrir') return 'Fenrir';
@@ -1418,20 +1682,43 @@ function saveDiskCachedNooraniya(cacheKey: string, audioBase64: string): void {
   }
 }
 
-export function isNooraniyaTileCached(text: string, voice: NooraniyaVoiceId = 'Charon'): boolean {
+export function isNooraniyaTileCached(
+  text: string,
+  voice: NooraniyaVoiceId = 'Charon',
+  mode: NooraniyaTimingMode = 'letter'
+): boolean {
   const cleanText = text.trim().slice(0, 260);
   const resolvedVoice = resolveGeminiTtsVoice(voice);
-  const cacheKey = `${resolvedVoice}|${cleanText}`;
+  const cacheKey = buildNooraniyaCacheKey(resolvedVoice, mode, cleanText);
   if (nooraniyaTtsCache.has(cacheKey)) return true;
   const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
   return fs.existsSync(path.join(NOORANIYA_CACHE_DIR, `${hash}.wav`));
 }
 
 let nooraniyaTtsCooldownUntil = 0;
+let nooraniyaActiveSynth = 0;
+const nooraniyaSynthQueue: Array<() => void> = [];
+
+async function withNooraniyaSynthSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (nooraniyaActiveSynth >= 2) {
+    await new Promise<void>((resolve) => {
+      nooraniyaSynthQueue.push(resolve);
+    });
+  }
+  nooraniyaActiveSynth += 1;
+  try {
+    return await fn();
+  } finally {
+    nooraniyaActiveSynth -= 1;
+    const next = nooraniyaSynthQueue.shift();
+    if (next) next();
+  }
+}
 
 export async function generateNooraniyaTileSpeech(opts: {
   text: string;
   voice?: NooraniyaVoiceId;
+  mode?: NooraniyaTimingMode;
 }): Promise<{ audioBase64: string; mimeType: string }> {
   const cleanText = opts.text.trim().slice(0, 260);
   if (!cleanText) {
@@ -1446,7 +1733,9 @@ export async function generateNooraniyaTileSpeech(opts: {
       ? opts.voice
       : 'Charon';
   const voice = resolveGeminiTtsVoice(rawVoice);
-  const cacheKey = `${voice}|${cleanText}`;
+  const mode = parseNooraniyaTimingMode(opts.mode);
+  const timingSpec = getNooraniyaTimingSpec(mode, cleanText);
+  const cacheKey = buildNooraniyaCacheKey(voice, mode, cleanText);
 
   const memCached = nooraniyaTtsCache.get(cacheKey);
   if (memCached && memCached.expiresAt > Date.now()) {
@@ -1468,84 +1757,122 @@ export async function generateNooraniyaTileSpeech(opts: {
     return existingInflight;
   }
 
-  const task = (async () => {
+  const synthesizeDirectTts = async (
+    modelName: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts',
+    styleText: string
+  ): Promise<{ audioBase64: string; mimeType: string; durationSec: number } | null> => {
     const ttsAi = getLiveAiClient();
-    let audioOut: { audioBase64: string; mimeType: string } | null = null;
+    const response = await withTimeout(
+      ttsAi.models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: {
+                  style: styleText,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: voice },
+            },
+          },
+        },
+      }),
+      7_000
+    );
+
+    const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const rawBase64 = inlineData?.data ?? '';
+    if (!rawBase64) return null;
+    const playable = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
+    return cleanNooraniyaWavBase64(playable.audioBase64, {
+      maxGapMs: timingSpec.maxGapMs,
+      keepGapMs: timingSpec.keepGapMs,
+    });
+  };
+
+  const task = withNooraniyaSynthSlot(async () => {
+    let audioOut: { audioBase64: string; mimeType: string; durationSec?: number } | null = null;
     let lastError: unknown;
 
     if (Date.now() >= nooraniyaTtsCooldownUntil) {
       try {
-        const response = await withTimeout(
-          ttsAi.models.generateContent({
-            model: 'gemini-3.8-flash-lite-tts',
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: cleanText,
-                    speechMetadata: {
-                      style:
-                        'Patient Arabic Al-Qaida Al-Nooraniya Quran teacher pronouncing slowly and clearly with exact Makharij and Harakat',
-                    },
-                  },
-                ],
-              },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: voice },
-                },
-              },
-            },
-          }),
-          6_500
-        );
-
-        const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        const rawBase64 = inlineData?.data ?? '';
-        if (rawBase64) {
-          audioOut = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
+        const firstAttempt = await synthesizeDirectTts('gemini-3.8-flash-lite-tts', timingSpec.style);
+        if (firstAttempt) {
+          audioOut = firstAttempt;
+          if (firstAttempt.durationSec > timingSpec.maxExpectedSec) {
+            try {
+              const crispRetry = await synthesizeDirectTts(
+                'gemini-3.8-flash-tts',
+                'Standard Classical Arabic dictionary pronunciation, read once briskly and concisely in ~1 to 2 seconds without singing or over-stretching any vowel'
+              );
+              if (crispRetry && crispRetry.durationSec > 0.16 && crispRetry.durationSec < firstAttempt.durationSec) {
+                audioOut = crispRetry;
+              }
+            } catch {
+              // keep firstAttempt if crisp retry fails
+            }
+          }
         } else {
           lastError = new Error('AI_EMPTY_RESPONSE');
         }
       } catch (err) {
         lastError = err;
-        if (isTransientAiError(err)) {
-          nooraniyaTtsCooldownUntil = Date.now() + 120_000;
+        try {
+          await new Promise((r) => setTimeout(r, 350));
+          const flashFallback = await synthesizeDirectTts('gemini-3.8-flash-tts', timingSpec.style);
+          if (flashFallback && flashFallback.durationSec > 0.14) {
+            audioOut = flashFallback;
+          }
+        } catch (err2) {
+          lastError = err2;
+          if (isTransientAiError(err2)) {
+            nooraniyaTtsCooldownUntil = Date.now() + 8_000;
+          }
         }
       }
     }
 
     if (!audioOut) {
       try {
-        audioOut = await synthesizeSpeechViaLiveApi({
+        const liveOut = await synthesizeSpeechViaLiveApi({
           text: cleanText,
           voice,
           timeoutMs: 9_000,
-          systemInstruction:
-            'You are an expert Arabic Al-Qaida Al-Nooraniya Quran teacher. Pronounce ONLY the exact Arabic letter, harakah, spelling, or word provided clearly and crisply with proper Tajweed Makharij, and nothing else.',
+          systemInstruction: timingSpec.liveInstruction,
+        });
+        audioOut = cleanNooraniyaWavBase64(liveOut.audioBase64, {
+          maxGapMs: timingSpec.maxGapMs,
+          keepGapMs: timingSpec.keepGapMs,
         });
       } catch (liveErr) {
         mapAiError(liveErr ?? lastError);
       }
     }
 
+    const finalClip = { audioBase64: audioOut.audioBase64, mimeType: audioOut.mimeType };
     if (nooraniyaTtsCache.size >= 600) {
       const oldest = nooraniyaTtsCache.keys().next().value;
       if (oldest) nooraniyaTtsCache.delete(oldest);
     }
     nooraniyaTtsCache.set(cacheKey, {
-      audioBase64: audioOut.audioBase64,
-      mimeType: audioOut.mimeType,
+      audioBase64: finalClip.audioBase64,
+      mimeType: finalClip.mimeType,
       expiresAt: Date.now() + 24 * 3600_000,
     });
-    saveDiskCachedNooraniya(cacheKey, audioOut.audioBase64);
+    saveDiskCachedNooraniya(cacheKey, finalClip.audioBase64);
 
-    return audioOut;
-  })();
+    return finalClip;
+  });
 
   inflightNooraniyaTts.set(cacheKey, task);
   try {

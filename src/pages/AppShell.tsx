@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { AdminSecurityModal } from '../components/AdminSecurityModal.tsx';
 import { E2eeVaultModal } from '../components/E2eeVaultModal.tsx';
 import { PWAInstallButton } from '../components/PWAControls.tsx';
 import { LanguageSwitch, ROLE_ICONS, cn } from '../components/ui.tsx';
@@ -53,7 +54,7 @@ import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { StudyAudioProvider } from '../lib/studyAudio.tsx';
 import { StudyProvider } from '../lib/studyProgress.tsx';
-import { ROLE_TABS, isValidRole, perms } from '../shared/roles.ts';
+import { ROLE_TABS, isAdminOrOwnerRole, isValidRole, perms } from '../shared/roles.ts';
 import type { NavTab, Role, StudentMeetingAssignment } from '../shared/types.ts';
 
 const NAV_CONFIG: Record<NavTab, { segment: string; icon: LucideIcon; label: string }> = {
@@ -100,6 +101,7 @@ function ShellInner({ role }: { role: Role }) {
   const toast = useToast();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [e2eeModalOpen, setE2eeModalOpen] = useState(false);
+  const [adminSecurityOpen, setAdminSecurityOpen] = useState(false);
   const [dueMeeting, setDueMeeting] = useState<DueMeetingInfo | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -249,7 +251,7 @@ function ShellInner({ role }: { role: Role }) {
 
       <div className="space-y-3 border-t border-sidebar-border pt-4">
         <p className="truncate px-1 text-xs opacity-80">
-          {data.user?.full_name || data.user?.email || ''}
+          {data.user?.full_name || (data.user?.is_exclusive_admin ? roleLabel(role) : data.user?.email) || ''}
         </p>
         {firebaseUser ? (
           <div className="flex items-center gap-2 rounded-lg bg-sidebar-accent/70 px-3 py-1.5 text-xs text-sidebar-foreground">
@@ -283,14 +285,28 @@ function ShellInner({ role }: { role: Role }) {
           <PWAInstallButton tone="dark" compact />
           <LanguageSwitch tone="dark" />
         </div>
-        <Link
-          to={`/reset-password?role=${role}`}
-          onClick={() => setDrawerOpen(false)}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent"
-        >
-          <KeyRound className="size-4" />
-          {t('newPassword')}
-        </Link>
+        {isAdminOrOwnerRole(role) ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              setAdminSecurityOpen(true);
+            }}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent"
+          >
+            <KeyRound className="size-4 text-gold" />
+            <span className="truncate">{t('adminSecurityCenter')}</span>
+          </button>
+        ) : (
+          <Link
+            to={`/reset-password?role=${role}`}
+            onClick={() => setDrawerOpen(false)}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent"
+          >
+            <KeyRound className="size-4" />
+            {t('newPassword')}
+          </Link>
+        )}
         <button
           type="button"
           onClick={handleSignOut}
@@ -425,6 +441,15 @@ function ShellInner({ role }: { role: Role }) {
           )}
           <Outlet />
           <E2eeVaultModal open={e2eeModalOpen} onClose={() => setE2eeModalOpen(false)} />
+          {isAdminOrOwnerRole(role) && data.user?.id && (
+            <AdminSecurityModal
+              open={adminSecurityOpen}
+              onClose={() => setAdminSecurityOpen(false)}
+              role={role}
+              userId={data.user.id}
+              publicAppUrl={data.publicAppUrl}
+            />
+          )}
         </div>
       </main>
     </div>

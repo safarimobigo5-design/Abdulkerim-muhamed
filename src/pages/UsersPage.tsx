@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Link2, Pencil, Plus, ShieldOff, Trash2, WandSparkles } from 'lucide-react';
+import { Check, Copy, KeyRound, Link2, Pencil, Plus, ShieldOff, Trash2, WandSparkles } from 'lucide-react';
 import { useParams } from 'react-router-dom';
+import { AdminSecurityModal } from '../components/AdminSecurityModal.tsx';
 import {
   Button,
   Card,
@@ -77,6 +78,7 @@ export function UsersPage() {
   const [linkBusyId, setLinkBusyId] = useState<string | null>(null);
   const [copiedUserId, setCopiedUserId] = useState<string | null>(null);
   const [manualLinkModal, setManualLinkModal] = useState<{ name: string; url: string } | null>(null);
+  const [adminSecurityOpen, setAdminSecurityOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -280,10 +282,18 @@ export function UsersPage() {
         title={t('users')}
         sub={t('usersSub')}
         actions={
-          <Button onClick={openNew}>
-            <Plus className="size-4" />
-            {t('newAccount')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdminOrOwnerRole(activeRole) && appData?.user?.id && (
+              <Button variant="outline" onClick={() => setAdminSecurityOpen(true)}>
+                <KeyRound className="size-4" />
+                {t('adminSecurityCenter')}
+              </Button>
+            )}
+            <Button onClick={openNew}>
+              <Plus className="size-4" />
+              {t('newAccount')}
+            </Button>
+          </div>
         }
       />
 
@@ -319,7 +329,11 @@ export function UsersPage() {
                         className="text-left group"
                       >
                         <p className="font-medium text-primary group-hover:underline">{u.full_name}</p>
-                        <p className="text-xs text-muted-foreground">{u.email}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {u.is_exclusive_admin || u.roles.some((r) => isAdminOrOwnerRole(r))
+                            ? t('hiddenEmailLabel')
+                            : u.email}
+                        </p>
                       </button>
                       {isLinkable && (() => {
                         const primaryRole = u.roles.find((r) => r !== 'student') ?? u.roles[0];
@@ -427,15 +441,10 @@ export function UsersPage() {
                 value={form.email}
                 onChange={(e) => {
                   const nextEmail = e.target.value;
-                  const currentAdminEmail = (appData?.user?.email ?? '').trim().toLowerCase();
-                  const allowAdmin =
-                    Boolean(currentAdminEmail) && nextEmail.trim().toLowerCase() === currentAdminEmail;
                   setForm({
                     ...form,
                     email: nextEmail,
-                    roles: allowAdmin
-                      ? form.roles
-                      : form.roles.filter((r) => !isAdminOrOwnerRole(r)),
+                    roles: form.roles.filter((r) => !isAdminOrOwnerRole(r)),
                   });
                 }}
               />
@@ -466,10 +475,10 @@ export function UsersPage() {
             <p className="mb-2 text-xs font-medium text-muted-foreground">{t('roles')}</p>
             <div className="grid gap-2 sm:grid-cols-3">
               {ROLES.map((r) => {
-                const targetEmail = (editing ? editing.email : form.email).trim().toLowerCase();
-                const currentAdminEmail = (appData?.user?.email ?? '').trim().toLowerCase();
-                const adminLocked =
-                  isAdminOrOwnerRole(r) && (!currentAdminEmail || targetEmail !== currentAdminEmail);
+                const isExclusiveAdminRecord = Boolean(
+                  editing && (editing.is_exclusive_admin || editing.roles.some((er) => isAdminOrOwnerRole(er)))
+                );
+                const adminLocked = isAdminOrOwnerRole(r) && !isExclusiveAdminRecord;
                 return (
                   <label
                     key={r}
@@ -647,7 +656,11 @@ export function UsersPage() {
               <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
                 <div>
                   <h3 className="text-lg font-semibold text-foreground">{detailUser.full_name}</h3>
-                  <p className="text-xs text-muted-foreground">{detailUser.email}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {detailUser.is_exclusive_admin || detailUser.roles.some((r) => isAdminOrOwnerRole(r))
+                      ? t('hiddenEmailLabel')
+                      : detailUser.email}
+                  </p>
                 </div>
                 <StatusTag status={detailUser.is_active ? 'active' : 'inactiveLabel'} />
               </div>
@@ -794,6 +807,16 @@ export function UsersPage() {
           </div>
         )}
       </Modal>
+
+      {isAdminOrOwnerRole(activeRole) && appData?.user?.id && (
+        <AdminSecurityModal
+          open={adminSecurityOpen}
+          onClose={() => setAdminSecurityOpen(false)}
+          role={activeRole}
+          userId={appData.user.id}
+          publicAppUrl={appData.publicAppUrl}
+        />
+      )}
     </div>
   );
 }
