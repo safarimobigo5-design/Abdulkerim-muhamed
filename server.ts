@@ -1720,13 +1720,17 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid role' });
       return;
     }
+    if (!isAdminOrOwnerRole(role)) {
+      res.status(403).json({ error: 'GOOGLE_ADMIN_ONLY' });
+      return;
+    }
     if (!idToken || typeof idToken !== 'string' || idToken.length < 20) {
       res.status(400).json({ error: 'Valid Firebase ID token required' });
       return;
     }
     try {
       const fbUser = await verifyFirebaseIdToken(idToken);
-      if (!fbUser) {
+      if (!fbUser || !fbUser.emailVerified) {
         res.status(401).json({ error: 'Invalid or expired Google token' });
         return;
       }
@@ -1734,7 +1738,7 @@ async function startServer() {
       const db = loadDb();
       let account = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
       const isAppOwnerEmail = isExclusiveAdminEmail(cleanEmail);
-      if (isAdminOrOwnerRole(role) && !isAppOwnerEmail) {
+      if (!isAppOwnerEmail) {
         res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
         return;
       }
@@ -1852,12 +1856,16 @@ async function startServer() {
     let sessionUserForRefresh: { user: AccountRecord; role: Role } | null = null;
     const currentBearerToken = getToken(req);
 
-    // Path 1: Google ID token ownership verification
+    // Path 1: Google ID token ownership verification (Admin/Owner only)
     if (typeof idToken === 'string' && idToken.length >= 20) {
+      if (!isAdminContext) {
+        res.status(403).json({ error: 'GOOGLE_ADMIN_ONLY' });
+        return;
+      }
       try {
         const fbUser = await verifyFirebaseIdToken(idToken);
         if (fbUser && fbUser.emailVerified) {
-          if (isAdminContext && !isExclusiveAdminEmail(fbUser.email)) {
+          if (!isExclusiveAdminEmail(fbUser.email)) {
             res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
             return;
           }

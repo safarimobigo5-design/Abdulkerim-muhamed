@@ -139,8 +139,16 @@ export async function signInWithGoogle(redirectRole?: string): Promise<User> {
       err && typeof err === 'object' && 'code' in err
         ? String((err as { code?: unknown }).code ?? '')
         : '';
+    const inIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
     if (
       redirectRole &&
+      !inIframe &&
       (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
     ) {
       try {

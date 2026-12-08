@@ -55,6 +55,7 @@ export function ResetPasswordPage() {
   }, []);
 
   useEffect(() => {
+    if (!isAdminFlow) return;
     try {
       const pending = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
       if (pending === returnRole && firebaseUser?.emailVerified) {
@@ -64,7 +65,7 @@ export function ResetPasswordPage() {
     } catch {
       // ignore storage access issues
     }
-  }, [firebaseUser, returnRole]);
+  }, [firebaseUser, returnRole, isAdminFlow]);
 
   useEffect(() => {
     if (!getStoredToken()) {
@@ -139,13 +140,18 @@ export function ResetPasswordPage() {
         return;
       }
 
-      // Case 2: Logged-out Recovery Key flow
-      if (verifyMethod === 'recovery') {
+      // Case 2: Logged-out Recovery Key flow (Admin/Owner only)
+      if (isAdminFlow && verifyMethod === 'recovery') {
         await submitReset({ recoveryKey: recoveryKey.trim() });
         return;
       }
 
-      // Case 3: Logged-out (or non-admin without currentPassword) Google verification flow
+      if (!isAdminFlow) {
+        setErrorMsg(t('googleAdminOnlyError'));
+        return;
+      }
+
+      // Case 3: Logged-out Admin Google verification flow
       const cleanTypedEmail =
         isAdminFlow && !showManualAdminEmail ? '' : email.trim().toLowerCase();
       const matchedExistingFb =
@@ -175,6 +181,8 @@ export function ResetPasswordPage() {
         friendly = t('recoveryKeyNotConfiguredError');
       } else if (code === 'RECOVERY_KEY_INVALID') {
         friendly = t('recoveryKeyInvalidError');
+      } else if (code === 'GOOGLE_ADMIN_ONLY') {
+        friendly = t('googleAdminOnlyError');
       } else if (code === 'ADMIN_EMAIL_RESTRICTED') {
         friendly = t('adminEmailRestrictedError');
       } else if (code.includes('auth/unauthorized-domain')) {
@@ -238,10 +246,14 @@ export function ResetPasswordPage() {
           </div>
 
           <p className="mb-5 text-xs leading-relaxed text-muted-foreground">
-            {hasSession && isSignedInAdmin ? t('signedInResetNote') : t('resetVerifyHint')}
+            {hasSession && isSignedInAdmin
+              ? t('signedInResetNote')
+              : isAdminFlow
+              ? t('resetVerifyHint')
+              : t('nonAdminResetNotice')}
           </p>
 
-          {!hasSession && (
+          {!hasSession && isAdminFlow && (
             <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1">
               <button
                 type="button"
@@ -297,7 +309,7 @@ export function ResetPasswordPage() {
                   </button>
                 </div>
               )}
-              {!hasSession && verifyMethod === 'google' && (
+              {!hasSession && isAdminFlow && verifyMethod === 'google' && (
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
@@ -323,158 +335,172 @@ export function ResetPasswordPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {isAdminFlow && !showManualAdminEmail ? (
-              <div className="rounded-xl border border-primary/25 bg-primary/5 p-3.5">
-                <div className="flex items-start gap-2.5">
-                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-                  <div>
-                    <p className="text-xs font-semibold text-foreground">
-                      {t('adminEmailHiddenBadge')}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {t('adminOnlyEmailNote')}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowManualAdminEmail(true)}
-                  className="mt-2 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
-                >
-                  {t('enterEmailManuallyToggle')}
-                </button>
+          {!hasSession && !isAdminFlow ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-border bg-muted/60 p-4 text-xs leading-relaxed text-muted-foreground">
+                {t('nonAdminResetNotice')}
               </div>
-            ) : (
-              <Field label={t('email')}>
-                <Input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  placeholder={isAdminFlow ? t('adminEmailPlaceholder') : 'name@alhudagateway.et'}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-                {isAdminFlow && (
+              <Link
+                to={`/login/${returnRole}`}
+                className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                {t('signIn')}
+              </Link>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {isAdminFlow && !showManualAdminEmail ? (
+                <div className="rounded-xl border border-primary/25 bg-primary/5 p-3.5">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <div>
+                      <p className="text-xs font-semibold text-foreground">
+                        {t('adminEmailHiddenBadge')}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {t('adminOnlyEmailNote')}
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowManualAdminEmail(false);
-                      setEmail('');
-                    }}
-                    className="mt-1.5 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
+                    onClick={() => setShowManualAdminEmail(true)}
+                    className="mt-2 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
                   >
-                    {t('hideEmailToggle')}
-                  </button>
-                )}
-              </Field>
-            )}
-
-            {!hasSession && verifyMethod === 'google' && firebaseUser?.emailVerified && (
-              <div className="flex items-start gap-2 rounded-xl border border-success/35 bg-success/10 p-3 text-xs text-foreground">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
-                <div className="space-y-1">
-                  <p>{t('googleVerifiedReadyReset')}</p>
-                  <button
-                    type="button"
-                    onClick={handleSwitchGoogleAccount}
-                    className="font-semibold text-primary underline-offset-4 hover:underline"
-                  >
-                    {t('signInGoogle')}
+                    {t('enterEmailManuallyToggle')}
                   </button>
                 </div>
-              </div>
-            )}
-
-            {hasSession && !isSignedInAdmin && (
-              <Field label={t('currentPassword')}>
-                <Input
-                  type="password"
-                  autoComplete="current-password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                />
-              </Field>
-            )}
-
-            {!hasSession && verifyMethod === 'recovery' && (
-              <>
-                {recoveryKeyConfigured === false ? (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
-                    {t('recoveryKeyNotConfiguredError')}
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
-                    {t('recoveryKeyUsePrompt')}
-                  </div>
-                )}
-                <Field label={t('recoveryKeyLabel')}>
-                  <div className="relative">
-                    <Input
-                      type={showRecoveryKey ? 'text' : 'password'}
-                      required
-                      autoComplete="off"
-                      placeholder={t('recoveryKeyPlaceholder')}
-                      value={recoveryKey}
-                      onChange={(e) => setRecoveryKey(e.target.value)}
-                      className="pe-10"
-                    />
+              ) : (
+                <Field label={t('email')}>
+                  <Input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder={isAdminFlow ? t('adminEmailPlaceholder') : 'name@alhudagateway.et'}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                  {isAdminFlow && (
                     <button
                       type="button"
-                      onClick={() => setShowRecoveryKey((v) => !v)}
-                      aria-label="Toggle recovery key visibility"
-                      className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        setShowManualAdminEmail(false);
+                        setEmail('');
+                      }}
+                      className="mt-1.5 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
                     >
-                      {showRecoveryKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      {t('hideEmailToggle')}
+                    </button>
+                  )}
+                </Field>
+              )}
+
+              {!hasSession && isAdminFlow && verifyMethod === 'google' && firebaseUser?.emailVerified && (
+                <div className="flex items-start gap-2 rounded-xl border border-success/35 bg-success/10 p-3 text-xs text-foreground">
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                  <div className="space-y-1">
+                    <p>{t('googleVerifiedReadyReset')}</p>
+                    <button
+                      type="button"
+                      onClick={handleSwitchGoogleAccount}
+                      className="font-semibold text-primary underline-offset-4 hover:underline"
+                    >
+                      {t('signInGoogle')}
                     </button>
                   </div>
-                </Field>
-              </>
-            )}
+                </div>
+              )}
 
-            <Field label={t('newPassword')}>
-              <div className="relative">
+              {hasSession && !isSignedInAdmin && (
+                <Field label={t('currentPassword')}>
+                  <Input
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                </Field>
+              )}
+
+              {!hasSession && isAdminFlow && verifyMethod === 'recovery' && (
+                <>
+                  {recoveryKeyConfigured === false ? (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
+                      {t('recoveryKeyNotConfiguredError')}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
+                      {t('recoveryKeyUsePrompt')}
+                    </div>
+                  )}
+                  <Field label={t('recoveryKeyLabel')}>
+                    <div className="relative">
+                      <Input
+                        type={showRecoveryKey ? 'text' : 'password'}
+                        required
+                        autoComplete="off"
+                        placeholder={t('recoveryKeyPlaceholder')}
+                        value={recoveryKey}
+                        onChange={(e) => setRecoveryKey(e.target.value)}
+                        className="pe-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRecoveryKey((v) => !v)}
+                        aria-label="Toggle recovery key visibility"
+                        className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                      >
+                        {showRecoveryKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </button>
+                    </div>
+                  </Field>
+                </>
+              )}
+
+              <Field label={t('newPassword')}>
+                <div className="relative">
+                  <Input
+                    type={showNewPassword ? 'text' : 'password'}
+                    minLength={8}
+                    required
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="pe-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    aria-label="Toggle password visibility"
+                    className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                  >
+                    {showNewPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              </Field>
+
+              <Field label={t('confirmPassword')}>
                 <Input
                   type={showNewPassword ? 'text' : 'password'}
                   minLength={8}
                   required
                   autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="pe-10"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword((v) => !v)}
-                  aria-label="Toggle password visibility"
-                  className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
-                >
-                  {showNewPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
-              </div>
-            </Field>
+              </Field>
 
-            <Field label={t('confirmPassword')}>
-              <Input
-                type={showNewPassword ? 'text' : 'password'}
-                minLength={8}
-                required
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </Field>
-
-            <Button type="submit" className="w-full" disabled={busy}>
-              {hasSession && (isSignedInAdmin || currentPassword)
-                ? t('savePassword')
-                : verifyMethod === 'recovery'
-                ? t('recoveryKeySaveBtn')
-                : firebaseUser?.emailVerified
-                ? t('savePassword')
-                : t('verifyGoogleAndSave')}
-            </Button>
-          </form>
+              <Button type="submit" className="w-full" disabled={busy}>
+                {hasSession && (isSignedInAdmin || currentPassword)
+                  ? t('savePassword')
+                  : verifyMethod === 'recovery'
+                  ? t('recoveryKeySaveBtn')
+                  : firebaseUser?.emailVerified
+                  ? t('savePassword')
+                  : t('verifyGoogleAndSave')}
+              </Button>
+            </form>
+          )}
         </div>
       </div>
     </div>

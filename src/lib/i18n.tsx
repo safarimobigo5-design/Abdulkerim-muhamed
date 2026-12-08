@@ -523,7 +523,7 @@ const DICT: Record<string, [string, string]> = {
   issuedCertificates: ['Issued Exam Attempts & Certificates', 'የተጠናቀቁ ፈተናዎች እና ሰርተፍኬቶች'],
   retakeExam: ['Start new attempt', 'እንደገና ጀምር'],
   alfewzCredit: ['Taught by Ustaz Ahmed Umer · Al-Falah Quran Center', 'በኡስታዝ አህመድ ኡመር የተዘጋጀ · አል-ፈላህ የቁርዓን ማዕከል'],
-  signInGoogle: ['Continue with Google (Cloud DB)', 'በGoogle ይግቡ (ክላውድ ዳታ ቤዝ)'],
+  signInGoogle: ['Continue with Google (Admin only)', 'በGoogle ይግቡ (ለአድሚን ብቻ)'],
   cloudDbConnected: ['Cloud DB Connected', 'ክላውድ ዳታ ቤዝ ተገናኝቷል'],
   connectCloudDb: ['Connect Cloud DB (Google)', 'ዳታ ቤዝ አገናኝ (Google)'],
   cloudDbSyncing: ['Syncing to Firestore…', 'ወደ ዳታ ቤዝ በመጫን ላይ…'],
@@ -1000,6 +1000,14 @@ const DICT: Record<string, [string, string]> = {
   adminOnlyEmailNote: [
     'Admin/Owner access is restricted exclusively to the authorized administrator email.',
     'የአድሚን እና ባለቤት መግቢያ ለተፈቀደለት የአድሚን ኢሜይል ብቻ የተወሰነ ነው።',
+  ],
+  googleAdminOnlyError: [
+    'Google Sign-In is enabled exclusively for Admin and Owner portals.',
+    'በGoogle መግባት የተፈቀደው ለአድሚን እና ለባለቤት መግቢያ ብቻ ነው።',
+  ],
+  nonAdminResetNotice: [
+    'Google verification and Admin Recovery Key reset are available for Admin/Owner only. Please sign in to update your password or request a new login link from Admin.',
+    'በGoogle ወይም በመልሶ ማግኛ ቁልፍ የይለፍ ቃል መቀየር ለአድሚን/ባለቤት ብቻ ነው። እባክዎ ገብተው ይቀይሩ ወይም አዲስ የመግቢያ ሊንክ ከአድሚን ይጠይቁ።',
   ],
   startDate: ['Start date', 'የጀመሩበት ቀን'],
   paidMonths: ['Months paid', 'ለስንት ወር ከፈሉ'],
@@ -1505,7 +1513,7 @@ const AR_DICT: Record<string, string> = {
   resetSent: 'إذا كان البريد مسجلاً فسيتم إرسال رابط الاستعادة.',
   loginTitle: 'دخول {role}',
   loginSub: 'استخدم البريد الإلكتروني وكلمة المرور الممنوحة من الإدارة.',
-  signInGoogle: 'المتابعة عبر Google',
+  signInGoogle: 'المتابعة عبر Google (للمدير فقط)',
   navLive: 'البث المباشر',
   navQuran: 'القرآن للجميع',
   quranStudy: 'القرآن للجميع',
@@ -1731,6 +1739,9 @@ const AR_DICT: Record<string, string> = {
   adminSignIn: 'دخول الإدارة',
   adminEmailRestrictedError: 'هذا البريد الإلكتروني غير مخوّل لدخول الإدارة أو المالك.',
   adminOnlyEmailNote: 'دخول الإدارة والمالك مقصور حصرياً على البريد الإلكتروني المعتمد للمدير.',
+  googleAdminOnlyError: 'تسجيل الدخول عبر Google متاح لبوابة المدير والمالك فقط.',
+  nonAdminResetNotice:
+    'التحقق عبر Google ومفتاح الاستعادة متاحان للمدير والمالك فقط. يرجى تسجيل الدخول لتغيير كلمة المرور أو طلب رابط دخول جديد من الإدارة.',
   adminEmailPlaceholder: 'أدخل بريد المدير المعتمد',
   confirmPassword: 'تأكيد كلمة المرور الجديدة',
   passwordMismatchError: 'كلمتا المرور غير متطابقتين.',

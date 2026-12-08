@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isAdminOrOwnerRole } from '../shared/roles.ts';
 import { useFirebase } from './firebaseProvider.tsx';
 import { useI18n } from './i18n.tsx';
 import type {
@@ -241,7 +242,7 @@ export function AppDataProvider({
   );
 
   const exchangeFirebaseToken = useCallback(async () => {
-    if (!firebaseUser) return false;
+    if (!firebaseUser || !isAdminOrOwnerRole(role)) return false;
     const idToken = await firebaseUser.getIdToken(true);
     const { localTime, localDate } = getClientLocalClock();
     const fbRes = await apiFetch<{ token: string; user: PublicUser }>('/api/auth/firebase', {
@@ -277,7 +278,7 @@ export function AppDataProvider({
     try {
       if (!getStoredToken()) {
         if (!authReady) return;
-        if (firebaseUser) {
+        if (firebaseUser && isAdminOrOwnerRole(role)) {
           await exchangeFirebaseToken();
         }
       }
@@ -285,7 +286,7 @@ export function AppDataProvider({
       try {
         res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401 && firebaseUser) {
+        if (err instanceof ApiError && err.status === 401 && firebaseUser && isAdminOrOwnerRole(role)) {
           const recovered = await exchangeFirebaseToken().catch(() => false);
           if (recovered) {
             res = await apiFetch<BootstrapData>(`/api/bootstrap?role=${role}`, { role });
@@ -324,7 +325,7 @@ export function AppDataProvider({
         if (!res || !res.user || !Array.isArray(res.notifications)) return;
         setData(normalizeBootstrap(res));
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401 && firebaseUser) {
+        if (err instanceof ApiError && err.status === 401 && firebaseUser && isAdminOrOwnerRole(role)) {
           try {
             const recovered = await exchangeFirebaseToken();
             if (recovered) {
