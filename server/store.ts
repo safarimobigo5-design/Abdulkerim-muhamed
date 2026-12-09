@@ -1222,14 +1222,15 @@ function createSeedState(): DatabaseState {
       about_am:
         'አል-ፈላህ ማዕከል በኢትዮጵያና በውጭ አገር ለሚገኙ ተማሪዎች በቀጥታ የኡስታዝ ክትትል፣ በተደራጀ የተጅዊድ እና የፊቅህ ስርዓተ-ትምህርት እንዲሁም በሳምንታዊ የተቆጣጣሪ ድጋፍ ጥራት ያለው የዲን ትምህርት ይሰጣል።',
       phone: '0971307180',
-      whatsapp: '0971307280',
-      imo: '0971307280',
+      whatsapp: '0971307180',
+      imo: '0971307180',
       email: 'info@alfalahcenter.et',
       address_en: 'Addis Ababa, Ethiopia · Online Worldwide',
       address_am: 'አዲስ አበባ፣ ኢትዮጵያ · በኦንላይን በዓለም ዙሪያ',
       website_url: 'https://t.me/alfelahacadamy',
       portal_base_url: '',
       telegram_url: 'https://t.me/alfelahacadamy',
+      tiktok_url: 'https://www.tiktok.com/@alfelahacadamy',
       youtube_url: '',
       updated_at: daysAgo(0),
     },
@@ -1421,14 +1422,29 @@ function ensureStudyCollections(db: DatabaseState): void {
     if (db.centerProfile.portal_base_url === undefined) {
       db.centerProfile.portal_base_url = '';
     }
-    if (!db.centerProfile.phone || db.centerProfile.phone === '+251 911 200 101') {
+    if (
+      !db.centerProfile.phone ||
+      db.centerProfile.phone === '+251 911 200 101' ||
+      db.centerProfile.phone === '+271971307180'
+    ) {
       db.centerProfile.phone = '0971307180';
     }
-    if (!db.centerProfile.whatsapp) {
-      db.centerProfile.whatsapp = '0971307280';
+    if (
+      !db.centerProfile.whatsapp ||
+      db.centerProfile.whatsapp === '0971307280' ||
+      db.centerProfile.whatsapp === '+251971307280'
+    ) {
+      db.centerProfile.whatsapp = '0971307180';
     }
-    if (!db.centerProfile.imo) {
-      db.centerProfile.imo = '0971307280';
+    if (
+      !db.centerProfile.imo ||
+      db.centerProfile.imo === '0971307280' ||
+      db.centerProfile.imo === '+251971307280'
+    ) {
+      db.centerProfile.imo = '0971307180';
+    }
+    if (!db.centerProfile.tiktok_url) {
+      db.centerProfile.tiktok_url = 'https://www.tiktok.com/@alfelahacadamy';
     }
     if (
       !db.centerProfile.email ||

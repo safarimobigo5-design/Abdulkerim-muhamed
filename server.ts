@@ -361,47 +361,87 @@ type ServerFirebaseConfig = {
   firestoreDatabaseId?: string;
 };
 
+function isValidFirebaseApiKey(v: string): boolean {
+  return /^AIza[0-9A-Za-z_-]{20,}$/.test(v);
+}
+
+function isRealFirebaseEnv(v: string): boolean {
+  return Boolean(v) && !/^(MY_|YOUR_|REPLACE_|CHANGE_|PLACEHOLDER)/i.test(v);
+}
+
+function readFileFirebaseConfig(): ServerFirebaseConfig {
+  const cfgPath = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
+  ].find((p) => fs.existsSync(p));
+  if (!cfgPath) return {};
+  try {
+    return JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as ServerFirebaseConfig;
+  } catch {
+    return {};
+  }
+}
+
+let warnedIncompleteFirebaseOverride = false;
+
 function getServerFirebaseConfigOverride(): Partial<ServerFirebaseConfig> | null {
-  const apiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
-  const authDomain = (process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
-  const projectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
-  if (!apiKey || !authDomain || !projectId) return null;
-  const storageBucket = (process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
-  const messagingSenderId = (
+  const fileCfg = readFileFirebaseConfig();
+  const rawApiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
+  const apiKey = isValidFirebaseApiKey(rawApiKey) ? rawApiKey : '';
+  const rawProjectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  const rawValidProjectId = isRealFirebaseEnv(rawProjectId) ? rawProjectId : '';
+  const isForeignProjectOverride =
+    Boolean(rawValidProjectId) && Boolean(fileCfg.projectId) && rawValidProjectId !== fileCfg.projectId;
+  if (isForeignProjectOverride && !apiKey) {
+    if (!warnedIncompleteFirebaseOverride) {
+      warnedIncompleteFirebaseOverride = true;
+      console.warn(
+        '[firebase-auth] Ignoring incomplete custom FIREBASE_PROJECT_ID override because a valid FIREBASE_API_KEY was not provided.'
+      );
+    }
+    return null;
+  }
+  const projectId = rawValidProjectId;
+  const explicitAuthDomain = (
+    process.env.FIREBASE_AUTH_DOMAIN ||
+    process.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    ''
+  ).trim();
+  const authDomain = isRealFirebaseEnv(explicitAuthDomain)
+    ? explicitAuthDomain
+    : projectId
+    ? `${projectId}.firebaseapp.com`
+    : '';
+  const rawStorageBucket = (process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+  const storageBucket = isRealFirebaseEnv(rawStorageBucket) ? rawStorageBucket : '';
+  const rawMessagingSenderId = (
     process.env.FIREBASE_MESSAGING_SENDER_ID ||
     process.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
     ''
   ).trim();
-  const appId = (process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || '').trim();
-  const firestoreDatabaseId = (
+  const messagingSenderId = isRealFirebaseEnv(rawMessagingSenderId) ? rawMessagingSenderId : '';
+  const rawAppId = (process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || '').trim();
+  const appId = isRealFirebaseEnv(rawAppId) ? rawAppId : '';
+  const rawFirestoreDatabaseId = (
     process.env.FIREBASE_DATABASE_ID ||
     process.env.VITE_FIREBASE_DATABASE_ID ||
     ''
   ).trim();
-  return {
-    apiKey,
-    authDomain,
-    projectId,
+  const firestoreDatabaseId = isRealFirebaseEnv(rawFirestoreDatabaseId) ? rawFirestoreDatabaseId : '';
+  const override: Partial<ServerFirebaseConfig> = {
+    ...(apiKey ? { apiKey } : {}),
+    ...(authDomain ? { authDomain } : {}),
+    ...(projectId ? { projectId } : {}),
     ...(storageBucket ? { storageBucket } : {}),
     ...(messagingSenderId ? { messagingSenderId } : {}),
     ...(appId ? { appId } : {}),
     ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
   };
+  return Object.keys(override).length > 0 ? override : null;
 }
 
 function getServerFirebaseConfig(): ServerFirebaseConfig {
-  const cfgPath = [
-    path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
-  ].find((p) => fs.existsSync(p));
-  let fileCfg: ServerFirebaseConfig = {};
-  if (cfgPath) {
-    try {
-      fileCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as ServerFirebaseConfig;
-    } catch {
-      fileCfg = {};
-    }
-  }
+  const fileCfg = readFileFirebaseConfig();
   const override = getServerFirebaseConfigOverride();
   return override ? { ...fileCfg, ...override } : fileCfg;
 }
@@ -414,30 +454,253 @@ function injectFirebaseRuntimeOverride(html: string): string {
   return html.includes('</head>') ? html.replace('</head>', `${scriptTag}</head>`) : `${scriptTag}${html}`;
 }
 
-async function verifyFirebaseIdToken(
-  idToken: string
-): Promise<{ email: string; emailVerified: boolean; displayName?: string; localId?: string } | null> {
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: Record<string, string> | null = null;
+let cachedFirebaseCertsExpiresAt = 0;
+let cachedFirebaseJwks: Array<Record<string, unknown>> | null = null;
+let cachedFirebaseJwksExpiresAt = 0;
+
+async function fetchFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string> | null> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseCerts && now < cachedFirebaseCertsExpiresAt) {
+    return cachedFirebaseCerts;
+  }
+  const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) return cachedFirebaseCerts;
+  const certs = (await res.json()) as Record<string, string>;
+  const cc = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlSec = maxAgeMatch ? Math.max(60, Math.min(86_400, Number(maxAgeMatch[1]))) : 3600;
+  cachedFirebaseCerts = certs;
+  cachedFirebaseCertsExpiresAt = now + ttlSec * 1000;
+  return certs;
+}
+
+async function fetchFirebasePublicJwks(
+  forceRefresh = false
+): Promise<Array<Record<string, unknown>> | null> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseJwks && now < cachedFirebaseJwksExpiresAt) {
+    return cachedFirebaseJwks;
+  }
+  const res = await fetch(FIREBASE_JWKS_URL, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) return cachedFirebaseJwks;
+  const data = (await res.json()) as { keys?: Array<Record<string, unknown>> };
+  if (!Array.isArray(data.keys) || data.keys.length === 0) return cachedFirebaseJwks;
+  const cc = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlSec = maxAgeMatch ? Math.max(60, Math.min(86_400, Number(maxAgeMatch[1]))) : 3600;
+  cachedFirebaseJwks = data.keys;
+  cachedFirebaseJwksExpiresAt = now + ttlSec * 1000;
+  return data.keys;
+}
+
+async function resolveFirebaseVerifyKey(kid: string): Promise<{
+  key: crypto.KeyObject | null;
+  unavailable: boolean;
+}> {
+  let anySourceSucceeded = false;
+  try {
+    let certs = await fetchFirebasePublicCerts(false);
+    if (certs && Object.keys(certs).length > 0) {
+      anySourceSucceeded = true;
+      if (!certs[kid]) {
+        certs = await fetchFirebasePublicCerts(true);
+      }
+      if (certs?.[kid]) {
+        return { key: new crypto.X509Certificate(certs[kid]).publicKey, unavailable: false };
+      }
+    }
+  } catch {
+    // fallback to JWK endpoint below
+  }
+
+  try {
+    let jwks = await fetchFirebasePublicJwks(false);
+    if (jwks && jwks.length > 0) {
+      anySourceSucceeded = true;
+      let match = jwks.find((k) => k.kid === kid);
+      if (!match) {
+        jwks = await fetchFirebasePublicJwks(true);
+        match = jwks?.find((k) => k.kid === kid);
+      }
+      if (match) {
+        return {
+          key: crypto.createPublicKey({ key: match as crypto.JsonWebKey, format: 'jwk' }),
+          unavailable: false,
+        };
+      }
+    }
+  } catch {
+    // ignore and report availability below
+  }
+
+  return { key: null, unavailable: !anySourceSucceeded };
+}
+
+function decodeJwtPart(b64Url: string): Record<string, unknown> | null {
+  try {
+    const padLen = (4 - (b64Url.length % 4)) % 4;
+    const b64 = b64Url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen);
+    return JSON.parse(Buffer.from(b64, 'base64').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+type VerifiedFirebaseUser = {
+  email: string;
+  emailVerified: boolean;
+  displayName?: string;
+  localId?: string;
+};
+
+type FirebaseVerifyFailureCode =
+  | 'MALFORMED_TOKEN'
+  | 'INVALID_ALG'
+  | 'PROJECT_NOT_CONFIGURED'
+  | 'CERTS_UNAVAILABLE'
+  | 'UNKNOWN_KID'
+  | 'INVALID_SIGNATURE'
+  | 'PROJECT_MISMATCH'
+  | 'ISSUER_MISMATCH'
+  | 'INVALID_SUB'
+  | 'TOKEN_EXPIRED'
+  | 'TOKEN_IAT_FUTURE'
+  | 'EMAIL_UNVERIFIED'
+  | 'LOOKUP_FAILED';
+
+type FirebaseVerifyResult =
+  | { ok: true; user: VerifiedFirebaseUser }
+  | { ok: false; code: FirebaseVerifyFailureCode; tokenAud?: string; serverProjectId?: string };
+
+async function verifyFirebaseIdTokenDetailed(idToken: string): Promise<FirebaseVerifyResult> {
   const cfg = getServerFirebaseConfig();
-  if (!cfg.apiKey) return null;
+  const cleanToken = idToken.trim();
+  const parts = cleanToken.split('.');
+  if (parts.length !== 3) return { ok: false, code: 'MALFORMED_TOKEN' };
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeJwtPart(headerB64);
+  const payload = decodeJwtPart(payloadB64);
+  if (!header || !payload) {
+    return { ok: false, code: 'MALFORMED_TOKEN' };
+  }
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || header.kid.length === 0) {
+    return { ok: false, code: 'INVALID_ALG' };
+  }
+
+  let certLookupUnavailable = false;
+  if (cfg.projectId) {
+    const resolvedKey = await resolveFirebaseVerifyKey(header.kid);
+    if (resolvedKey.unavailable) {
+      certLookupUnavailable = true;
+    } else if (!resolvedKey.key) {
+      return { ok: false, code: 'UNKNOWN_KID' };
+    } else {
+      const verifier = crypto.createVerify('RSA-SHA256');
+      verifier.update(`${headerB64}.${payloadB64}`);
+      verifier.end();
+      const padLen = (4 - (sigB64.length % 4)) % 4;
+      const sigBuf = Buffer.from(
+        sigB64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen),
+        'base64'
+      );
+      const sigValid = verifier.verify(resolvedKey.key, sigBuf);
+      if (!sigValid) {
+        return { ok: false, code: 'INVALID_SIGNATURE' };
+      }
+
+      const tokenAud = typeof payload.aud === 'string' ? payload.aud : '';
+      const expectedIss = `https://securetoken.google.com/${cfg.projectId}`;
+      if (tokenAud !== cfg.projectId) {
+        return {
+          ok: false,
+          code: 'PROJECT_MISMATCH',
+          tokenAud,
+          serverProjectId: cfg.projectId,
+        };
+      }
+      if (payload.iss !== expectedIss) {
+        return {
+          ok: false,
+          code: 'ISSUER_MISMATCH',
+          tokenAud,
+          serverProjectId: cfg.projectId,
+        };
+      }
+
+      const sub = typeof payload.sub === 'string' ? payload.sub : '';
+      if (sub.length === 0 || sub.length > 128) {
+        return { ok: false, code: 'INVALID_SUB' };
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+      const iat = typeof payload.iat === 'number' ? payload.iat : 0;
+      if (exp <= nowSec - 120) {
+        return { ok: false, code: 'TOKEN_EXPIRED' };
+      }
+      if (iat > nowSec + 600) {
+        return { ok: false, code: 'TOKEN_IAT_FUTURE' };
+      }
+
+      const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+      if (!email || payload.email_verified !== true) {
+        return { ok: false, code: 'EMAIL_UNVERIFIED' };
+      }
+
+      return {
+        ok: true,
+        user: {
+          email,
+          emailVerified: true,
+          displayName: typeof payload.name === 'string' ? payload.name : undefined,
+          localId: sub,
+        },
+      };
+    }
+  } else {
+    certLookupUnavailable = true;
+  }
+
+  if (!certLookupUnavailable || !cfg.apiKey || !isValidFirebaseApiKey(cfg.apiKey)) {
+    return { ok: false, code: cfg.projectId ? 'CERTS_UNAVAILABLE' : 'PROJECT_NOT_CONFIGURED' };
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (cfg.authDomain) {
+    headers.Referer = `https://${cfg.authDomain}/`;
+  }
   const lookupRes = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken }),
+      headers,
+      body: JSON.stringify({ idToken: cleanToken }),
+      signal: AbortSignal.timeout(5000),
     }
   );
-  if (!lookupRes.ok) return null;
+  if (!lookupRes.ok) {
+    return { ok: false, code: 'LOOKUP_FAILED' };
+  }
   const lookupData = (await lookupRes.json()) as {
     users?: Array<{ email?: string; emailVerified?: boolean; displayName?: string; localId?: string }>;
   };
   const fbUser = lookupData.users?.[0];
-  if (!fbUser?.email || !fbUser.emailVerified) return null;
+  if (!fbUser?.email) return { ok: false, code: 'LOOKUP_FAILED' };
+  if (!fbUser.emailVerified) return { ok: false, code: 'EMAIL_UNVERIFIED' };
   return {
-    email: fbUser.email.trim().toLowerCase(),
-    emailVerified: Boolean(fbUser.emailVerified),
-    displayName: fbUser.displayName,
-    localId: fbUser.localId,
+    ok: true,
+    user: {
+      email: fbUser.email.trim().toLowerCase(),
+      emailVerified: true,
+      displayName: fbUser.displayName,
+      localId: fbUser.localId,
+    },
   };
 }
 
@@ -1710,11 +1973,12 @@ async function startServer() {
   });
 
   app.post('/api/auth/firebase', async (req, res) => {
-    const { idToken, role, localTime, localDate } = req.body as {
+    const { idToken, role, localTime, localDate, clientProjectId } = req.body as {
       idToken?: string;
       role?: string;
       localTime?: string;
       localDate?: string;
+      clientProjectId?: string;
     };
     if (!isValidRole(role)) {
       res.status(400).json({ error: 'Invalid role' });
@@ -1729,11 +1993,33 @@ async function startServer() {
       return;
     }
     try {
-      const fbUser = await verifyFirebaseIdToken(idToken);
-      if (!fbUser || !fbUser.emailVerified) {
-        res.status(401).json({ error: 'Invalid or expired Google token' });
+      const serverCfg = getServerFirebaseConfig();
+      const verifyResult = await verifyFirebaseIdTokenDetailed(idToken);
+      if (verifyResult.ok === false) {
+        const failCode = verifyResult.code;
+        console.warn(
+          '[firebase-auth] Token rejected:',
+          failCode,
+          failCode === 'PROJECT_MISMATCH' || failCode === 'ISSUER_MISMATCH'
+            ? `(aud=${verifyResult.tokenAud || '?'}, server=${verifyResult.serverProjectId || '?'})`
+            : ''
+        );
+        if (
+          failCode === 'PROJECT_MISMATCH' ||
+          failCode === 'ISSUER_MISMATCH' ||
+          (clientProjectId && serverCfg.projectId && clientProjectId !== serverCfg.projectId)
+        ) {
+          res.status(401).json({ error: 'GOOGLE_PROJECT_MISMATCH', detailCode: failCode });
+          return;
+        }
+        if (failCode === 'EMAIL_UNVERIFIED') {
+          res.status(401).json({ error: 'GOOGLE_EMAIL_UNVERIFIED', detailCode: failCode });
+          return;
+        }
+        res.status(401).json({ error: 'Invalid or expired Google token', detailCode: failCode });
         return;
       }
+      const fbUser = verifyResult.user;
       const cleanEmail = fbUser.email;
       const db = loadDb();
       let account = db.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
@@ -1863,8 +2149,24 @@ async function startServer() {
         return;
       }
       try {
-        const fbUser = await verifyFirebaseIdToken(idToken);
-        if (fbUser && fbUser.emailVerified) {
+        const verifyResult = await verifyFirebaseIdTokenDetailed(idToken);
+        if (verifyResult.ok === false) {
+          const failCode = verifyResult.code;
+          console.warn('[firebase-auth] Reset-password token rejected:', failCode);
+          if (failCode === 'PROJECT_MISMATCH' || failCode === 'ISSUER_MISMATCH') {
+            res.status(401).json({ error: 'GOOGLE_PROJECT_MISMATCH', detailCode: failCode });
+            return;
+          }
+          if (failCode === 'EMAIL_UNVERIFIED') {
+            res.status(401).json({ error: 'GOOGLE_EMAIL_UNVERIFIED', detailCode: failCode });
+            return;
+          }
+          if (!currentBearerToken && !(typeof recoveryKey === 'string' && recoveryKey.trim())) {
+            res.status(401).json({ error: 'Invalid or expired Google token', detailCode: failCode });
+            return;
+          }
+        } else {
+          const fbUser = verifyResult.user;
           if (!isExclusiveAdminEmail(fbUser.email)) {
             res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
             return;
@@ -7111,6 +7413,7 @@ async function startServer() {
         ? rawVoice
         : 'Charon';
     const mode: NooraniyaTimingMode = parseNooraniyaTimingMode(req.query.mode);
+    const priority = req.query.prewarm === '1' ? 'low' : 'high';
     if (!text) {
       res.status(400).json({ error: 'text query param required' });
       return;
@@ -7123,11 +7426,11 @@ async function startServer() {
       }
     }
     try {
-      const audio = await generateNooraniyaTileSpeech({ text, voice, mode });
+      const audio = await generateNooraniyaTileSpeech({ text, voice, mode, priority });
       const buf = Buffer.from(audio.audioBase64, 'base64');
       res.setHeader('Content-Type', audio.mimeType || 'audio/wav');
       res.setHeader('Content-Length', String(buf.length));
-      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
       res.send(buf);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -7137,7 +7440,7 @@ async function startServer() {
   });
 
   app.post('/api/nooraniya/speak', async (req, res) => {
-    const body = (req.body ?? {}) as { text?: string; voice?: string; mode?: string };
+    const body = (req.body ?? {}) as { text?: string; voice?: string; mode?: string; prewarm?: boolean };
     const text = typeof body.text === 'string' ? body.text.trim().slice(0, 260) : '';
     const voice: NooraniyaVoiceId =
       body.voice === 'Charon' ||
@@ -7148,6 +7451,7 @@ async function startServer() {
         ? body.voice
         : 'Charon';
     const mode: NooraniyaTimingMode = parseNooraniyaTimingMode(body.mode);
+    const priority = body.prewarm ? 'low' : 'high';
     if (!text) {
       res.status(400).json({ error: 'text is required' });
       return;
@@ -7160,7 +7464,7 @@ async function startServer() {
       }
     }
     try {
-      const audio = await generateNooraniyaTileSpeech({ text, voice, mode });
+      const audio = await generateNooraniyaTileSpeech({ text, voice, mode, priority });
       res.json(audio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -7616,14 +7920,18 @@ async function startServer() {
       about_en: String(body.about_en ?? db.centerProfile.about_en).trim().slice(0, 2500),
       about_am: String(body.about_am ?? db.centerProfile.about_am).trim().slice(0, 2500),
       phone: String(body.phone ?? db.centerProfile.phone).trim().slice(0, 60),
-      whatsapp: String(body.whatsapp ?? db.centerProfile.whatsapp ?? '0971307280').trim().slice(0, 60),
-      imo: String(body.imo ?? db.centerProfile.imo ?? '0971307280').trim().slice(0, 60),
+      whatsapp: String(body.whatsapp ?? db.centerProfile.whatsapp ?? '0971307180').trim().slice(0, 60),
+      imo: String(body.imo ?? db.centerProfile.imo ?? '0971307180').trim().slice(0, 60),
       email: String(body.email ?? db.centerProfile.email).trim().slice(0, 120),
       address_en: String(body.address_en ?? db.centerProfile.address_en).trim().slice(0, 200),
       address_am: String(body.address_am ?? db.centerProfile.address_am).trim().slice(0, 200),
       website_url: sanitizePublicHttpUrl(body.website_url ?? db.centerProfile.website_url, 240),
       portal_base_url: cleanPortalUrl,
       telegram_url: sanitizePublicHttpUrl(body.telegram_url ?? db.centerProfile.telegram_url, 240),
+      tiktok_url: sanitizePublicHttpUrl(
+        body.tiktok_url ?? db.centerProfile.tiktok_url ?? 'https://www.tiktok.com/@alfelahacadamy',
+        240
+      ),
       youtube_url: sanitizePublicHttpUrl(body.youtube_url ?? db.centerProfile.youtube_url, 240),
       updated_at: new Date().toISOString(),
     };
@@ -8744,6 +9052,7 @@ self.addEventListener('activate', (event) => {
 
     app.use(
       express.static(distPath, {
+        index: false,
         setHeaders: (res, filePath) => {
           const base = path.basename(filePath);
           if (base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest') {

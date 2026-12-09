@@ -4,7 +4,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { Button, Field, Input, LanguageSwitch, ROLE_ICONS, Select } from '../components/ui.tsx';
 import { ApiError, apiFetch, getClientLocalClock, setStoredToken, useToast } from '../lib/api.tsx';
 import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
-import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
+import { EFFECTIVE_FIREBASE_PROJECT_ID, GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
@@ -50,16 +50,42 @@ export function LoginPage() {
 
   const completeFirebasePortalLogin = useCallback(
     async (fbUser: NonNullable<typeof firebaseUser>, targetRole: Role) => {
-      const idToken = await fbUser.getIdToken();
-      const { localTime, localDate } = getClientLocalClock();
-      const res = await apiFetch<{
+      const exchangeOnce = async (forceRefresh: boolean) => {
+        const idToken = await fbUser.getIdToken(forceRefresh);
+        const { localTime, localDate } = getClientLocalClock();
+        return apiFetch<{
+          token: string;
+          user: PublicUser;
+          assignedMeeting?: StudentMeetingAssignment | null;
+        }>('/api/auth/firebase', {
+          method: 'POST',
+          body: JSON.stringify({
+            idToken,
+            role: targetRole,
+            localTime,
+            localDate,
+            clientProjectId: EFFECTIVE_FIREBASE_PROJECT_ID,
+          }),
+        });
+      };
+
+      let res: {
         token: string;
         user: PublicUser;
         assignedMeeting?: StudentMeetingAssignment | null;
-      }>('/api/auth/firebase', {
-        method: 'POST',
-        body: JSON.stringify({ idToken, role: targetRole, localTime, localDate }),
-      });
+      };
+      try {
+        res = await exchangeOnce(true);
+      } catch (err) {
+        const shouldRetry =
+          err instanceof ApiError &&
+          err.message === 'Invalid or expired Google token' &&
+          (err.detailCode === 'TOKEN_EXPIRED' || err.detailCode === 'TOKEN_IAT_FUTURE');
+        if (!shouldRetry) throw err;
+        await fbUser.reload().catch(() => {});
+        await new Promise((r) => window.setTimeout(r, 250));
+        res = await exchangeOnce(true);
+      }
 
       setStoredToken(res.token);
       void ensureUserDocs(fbUser, targetRole, res.user.id).catch(() => {});
@@ -120,8 +146,21 @@ export function LoginPage() {
     setBusy(true);
     completeFirebasePortalLogin(firebaseUser, role)
       .catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        setLoginError(msg);
+        const code = err instanceof Error ? err.message : String(err);
+        const { t: curT } = uiActionsRef.current;
+        if (code === 'Invalid or expired Google token') {
+          setLoginError(curT('googleTokenExpiredError'));
+        } else if (code === 'GOOGLE_PROJECT_MISMATCH') {
+          setLoginError(curT('googleProjectMismatchError'));
+        } else if (code === 'GOOGLE_EMAIL_UNVERIFIED') {
+          setLoginError(curT('googleEmailUnverifiedError'));
+        } else if (code === 'ADMIN_EMAIL_RESTRICTED') {
+          setLoginError(curT('adminEmailRestrictedError'));
+        } else if (code === 'GOOGLE_ADMIN_ONLY') {
+          setLoginError(curT('googleAdminOnlyError'));
+        } else {
+          setLoginError(code);
+        }
       })
       .finally(() => setBusy(false));
   }, [role, firebaseUser, completeFirebasePortalLogin]);
@@ -225,6 +264,12 @@ export function LoginPage() {
       friendly = t('googleAdminOnlyError');
     } else if (code === 'ADMIN_EMAIL_RESTRICTED') {
       friendly = t('adminEmailRestrictedError');
+    } else if (code === 'GOOGLE_PROJECT_MISMATCH') {
+      friendly = t('googleProjectMismatchError');
+    } else if (code === 'GOOGLE_EMAIL_UNVERIFIED') {
+      friendly = t('googleEmailUnverifiedError');
+    } else if (code === 'Invalid or expired Google token') {
+      friendly = t('googleTokenExpiredError');
     } else if (code === 'WRONG_ROLE') {
       friendly = t('wrongRole', { role: roleLabel(activeRole) });
     } else if (code === 'ACCOUNT_NOT_PROVISIONED') {
@@ -312,7 +357,17 @@ export function LoginPage() {
     setSuggestedRoles([]);
     setBusy(true);
     try {
-      await completeFirebasePortalLogin(firebaseUser, activeRole);
+      try {
+        await completeFirebasePortalLogin(firebaseUser, activeRole);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg === 'Invalid or expired Google token') {
+          const freshUser = await connectGoogle(activeRole);
+          await completeFirebasePortalLogin(freshUser, activeRole);
+        } else {
+          throw err;
+        }
+      }
     } catch (err) {
       surfaceError(err);
     } finally {

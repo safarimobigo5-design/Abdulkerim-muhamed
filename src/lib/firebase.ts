@@ -24,16 +24,23 @@ function resolveEffectiveFirebaseConfig() {
       ? (window as Window & { __ALFEWZ_FIREBASE_CONFIG__?: RuntimeFirebaseOverride }).__ALFEWZ_FIREBASE_CONFIG__!
       : {};
   const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
+  const validEnvApiKey =
+    env.VITE_FIREBASE_API_KEY && /^AIza[0-9A-Za-z_-]{20,}$/.test(env.VITE_FIREBASE_API_KEY.trim())
+      ? env.VITE_FIREBASE_API_KEY.trim()
+      : '';
   const envOverride: RuntimeFirebaseOverride = {
-    ...(env.VITE_FIREBASE_API_KEY ? { apiKey: env.VITE_FIREBASE_API_KEY } : {}),
-    ...(env.VITE_FIREBASE_AUTH_DOMAIN ? { authDomain: env.VITE_FIREBASE_AUTH_DOMAIN } : {}),
-    ...(env.VITE_FIREBASE_PROJECT_ID ? { projectId: env.VITE_FIREBASE_PROJECT_ID } : {}),
-    ...(env.VITE_FIREBASE_STORAGE_BUCKET ? { storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET } : {}),
-    ...(env.VITE_FIREBASE_MESSAGING_SENDER_ID
-      ? { messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID }
+    ...(validEnvApiKey ? { apiKey: validEnvApiKey } : {}),
+    ...(env.VITE_FIREBASE_AUTH_DOMAIN ? { authDomain: env.VITE_FIREBASE_AUTH_DOMAIN.trim() } : {}),
+    ...(env.VITE_FIREBASE_PROJECT_ID &&
+    (validEnvApiKey || env.VITE_FIREBASE_PROJECT_ID.trim() === firebaseConfig.projectId)
+      ? { projectId: env.VITE_FIREBASE_PROJECT_ID.trim() }
       : {}),
-    ...(env.VITE_FIREBASE_APP_ID ? { appId: env.VITE_FIREBASE_APP_ID } : {}),
-    ...(env.VITE_FIREBASE_DATABASE_ID ? { firestoreDatabaseId: env.VITE_FIREBASE_DATABASE_ID } : {}),
+    ...(env.VITE_FIREBASE_STORAGE_BUCKET ? { storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET.trim() } : {}),
+    ...(env.VITE_FIREBASE_MESSAGING_SENDER_ID
+      ? { messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID.trim() }
+      : {}),
+    ...(env.VITE_FIREBASE_APP_ID ? { appId: env.VITE_FIREBASE_APP_ID.trim() } : {}),
+    ...(env.VITE_FIREBASE_DATABASE_ID ? { firestoreDatabaseId: env.VITE_FIREBASE_DATABASE_ID.trim() } : {}),
   };
   return {
     ...firebaseConfig,
@@ -43,6 +50,7 @@ function resolveEffectiveFirebaseConfig() {
 }
 
 const effectiveFirebaseConfig = resolveEffectiveFirebaseConfig();
+export const EFFECTIVE_FIREBASE_PROJECT_ID = effectiveFirebaseConfig.projectId || '';
 const app = initializeApp(effectiveFirebaseConfig);
 export const db = getFirestore(app, effectiveFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
@@ -113,18 +121,6 @@ export async function verifyFirestoreConnection(): Promise<boolean> {
     return !msg.includes('network') && !msg.includes('transport');
   }
 }
-
-async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();
 
 export const GOOGLE_REDIRECT_PENDING_KEY = 'alfewz_google_redirect_role';
 

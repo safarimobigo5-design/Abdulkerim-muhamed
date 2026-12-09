@@ -597,6 +597,7 @@ export interface CenterProfile {
   website_url: string;
   portal_base_url?: string;
   telegram_url: string;
+  tiktok_url?: string;
   youtube_url: string;
   updated_at: string;
 }

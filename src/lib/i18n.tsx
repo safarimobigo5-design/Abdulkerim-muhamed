@@ -1005,6 +1005,18 @@ const DICT: Record<string, [string, string]> = {
     'Google Sign-In is enabled exclusively for Admin and Owner portals.',
     'በGoogle መግባት የተፈቀደው ለአድሚን እና ለባለቤት መግቢያ ብቻ ነው።',
   ],
+  googleTokenExpiredError: [
+    'Google sign-in session could not be verified or expired. Please click "Continue with Google" again.',
+    'የGoogle መግቢያ ማረጋገጫው ጊዜው አልፏል ወይም አልተረጋገጠም። እባክዎ «በGoogle ይግቡ» የሚለውን እንደገና ይጫኑ።',
+  ],
+  googleProjectMismatchError: [
+    'Google Sign-In configuration mismatch between the web app and server. Please check Firebase project settings or sign in with password.',
+    'የድረ-ገጹ እና የሰርቨሩ የGoogle መግቢያ ፕሮጀክት ቅንብር አልተጣጣመም። እባክዎ የFirebase ቅንብሩን ያስተካክሉ ወይም በይለፍ ቃል ይግቡ።',
+  ],
+  googleEmailUnverifiedError: [
+    'Your Google account email is not verified. Please verify your email in Google or sign in with password.',
+    'የGoogle ኢሜይልዎ አልተረጋገጠም። እባክዎ በGoogle ያረጋግጡ ወይም በይለፍ ቃል ይግቡ።',
+  ],
   nonAdminResetNotice: [
     'Google verification and Admin Recovery Key reset are available for Admin/Owner only. Please sign in to update your password or request a new login link from Admin.',
     'በGoogle ወይም በመልሶ ማግኛ ቁልፍ የይለፍ ቃል መቀየር ለአድሚን/ባለቤት ብቻ ነው። እባክዎ ገብተው ይቀይሩ ወይም አዲስ የመግቢያ ሊንክ ከአድሚን ይጠይቁ።',
@@ -1425,6 +1437,15 @@ const DICT: Record<string, [string, string]> = {
   contactImoNow: ['Tap to call or reach on IMO', 'በኢሞ ለመደወል / ለመገናኘት'],
   contactEmailNow: ['Tap to send email', 'ሲነካ ኢሜይል ይልካል'],
   contactOpenTelegram: ['Join on Telegram', 'ወደ ቴሌግራም ሊንክ ይሂዱ'],
+  contactTiktokLabel: ['TikTok', 'ቲክቶክ (TikTok)'],
+  contactOpenTiktok: ['Follow on TikTok', 'በቲክቶክ ይከተሉን'],
+  contactImoCopyOpen: ['Copy number & open imo.im', 'ቁጥሩን ቅዳና imo.im ክፈት'],
+  contactImoAppBtn: ['Open Imo App', 'Imo መተግበሪያ ክፈት'],
+  imoCopiedToast: [
+    'Imo number ({number}) copied — paste or call in Imo app.',
+    'የኢሞ ቁጥር ({number}) ተቀድቷል — በImo መተግበሪያ መደወል ወይም መልዕክት መላክ ይችላሉ።',
+  ],
+  tiktokUrlLabel: ['TikTok URL', 'የቲክቶክ አድራሻ (TikTok URL)'],
   adminEmailHiddenBadge: [
     'Protected Admin Account (Email hidden)',
     'የተጠበቀ የአድሚን አካውንት (ኢሜይሉ ተደብቋል)',
@@ -1733,13 +1754,25 @@ const AR_DICT: Record<string, string> = {
   contactLinkLabel: 'رابط القناة / الموقع',
   contactCallNow: 'اضغط للاتصال المباشر',
   contactWhatsappNow: 'اضغط للمراسلة عبر واتساب',
-  contactImoNow: 'اضغط للتواصل أو الاتصال عبر إيمو',
+  contactImoNow: 'اضغط للنسخ أو الاتصال عبر إيمو',
   contactEmailNow: 'اضغط لإرسال بريد إلكتروني',
   contactOpenTelegram: 'افتح قناة تيليجرام',
+  contactTiktokLabel: 'تيك توك (TikTok)',
+  contactOpenTiktok: 'تابعنا على تيك توك',
+  contactImoCopyOpen: 'نسخ الرقم وفتح imo.im',
+  contactImoAppBtn: 'فتح تطبيق إيمو',
+  imoCopiedToast: 'تم نسخ رقم إيمو ({number}) — يمكنك الاتصال أو المراسلة عبر تطبيق إيمو.',
+  tiktokUrlLabel: 'رابط تيك توك (TikTok URL)',
   adminSignIn: 'دخول الإدارة',
   adminEmailRestrictedError: 'هذا البريد الإلكتروني غير مخوّل لدخول الإدارة أو المالك.',
   adminOnlyEmailNote: 'دخول الإدارة والمالك مقصور حصرياً على البريد الإلكتروني المعتمد للمدير.',
   googleAdminOnlyError: 'تسجيل الدخول عبر Google متاح لبوابة المدير والمالك فقط.',
+  googleTokenExpiredError:
+    'تعذر التحقق من جلسة Google أو انتهت صلاحيتها. يرجى الضغط على "المتابعة عبر Google" مرة أخرى.',
+  googleProjectMismatchError:
+    'عدم تطابق في إعدادات مشروع Firebase بين المتصفح والخادم. يرجى مراجعة الإعدادات أو تسجيل الدخول بكلمة المرور.',
+  googleEmailUnverifiedError:
+    'بريد حساب Google غير مؤكد. يرجى تأكيد البريد أو تسجيل الدخول بكلمة المرور.',
   nonAdminResetNotice:
     'التحقق عبر Google ومفتاح الاستعادة متاحان للمدير والمالك فقط. يرجى تسجيل الدخول لتغيير كلمة المرور أو طلب رابط دخول جديد من الإدارة.',
   adminEmailPlaceholder: 'أدخل بريد المدير المعتمد',

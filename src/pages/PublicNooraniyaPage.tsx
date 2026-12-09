@@ -110,6 +110,95 @@ function ColoredNooraniyaGlyphs({
   );
 }
 
+interface NooraniyaAudioEntry {
+  src: string;
+  arrayBuffer?: ArrayBuffer;
+  decodedBuffer?: AudioBuffer;
+}
+
+const SILENT_WAV_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+const unlockedAudioElements = new WeakSet<HTMLAudioElement>();
+let sharedNooraniyaAudioCtx: AudioContext | null = null;
+
+function getNooraniyaAudioCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (sharedNooraniyaAudioCtx && sharedNooraniyaAudioCtx.state !== 'closed') {
+    return sharedNooraniyaAudioCtx;
+  }
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    sharedNooraniyaAudioCtx = new Ctx();
+    return sharedNooraniyaAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function unlockNooraniyaAudioCtx(): void {
+  const ctx = getNooraniyaAudioCtx();
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const silentBuf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = silentBuf;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // ignore Web Audio unlock failure
+  }
+}
+
+function unlockAudioElement(el: HTMLAudioElement | null): void {
+  unlockNooraniyaAudioCtx();
+  if (!el || unlockedAudioElements.has(el)) return;
+  try {
+    unlockedAudioElements.add(el);
+    el.muted = false;
+    el.volume = 1;
+    if (el.paused) {
+      el.src = SILENT_WAV_URI;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (el.src === SILENT_WAV_URI) {
+            el.pause();
+            try {
+              el.currentTime = 0;
+            } catch {
+              // ignore
+            }
+          }
+        }).catch(() => {
+          unlockedAudioElements.delete(el);
+        });
+      }
+    }
+  } catch {
+    unlockedAudioElements.delete(el);
+  }
+}
+
+function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer | undefined {
+  try {
+    const bin = window.atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes.buffer;
+  } catch {
+    return undefined;
+  }
+}
+
 export function PublicNooraniyaPage({ embedded = false }: { embedded?: boolean }) {
   const { lang } = useI18n();
   const toast = useToast();
@@ -214,36 +303,6 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   { id: 'Zephyr', label_am: 'ኡስታዛ መርየም (ለስላሳ)', label_en: 'Ustaza Maryam (Gentle)', label_ar: 'الأستاذة مريم' },
 ];
 
-const SILENT_WAV_URI =
-  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-
-const unlockedAudioElements = new WeakSet<HTMLAudioElement>();
-
-function unlockAudioElement(el: HTMLAudioElement | null): void {
-  if (!el || unlockedAudioElements.has(el)) return;
-  try {
-    unlockedAudioElements.add(el);
-    el.muted = false;
-    el.volume = 1;
-    if (el.paused) {
-      el.src = SILENT_WAV_URI;
-      const p = el.play();
-      if (p && typeof p.then === 'function') {
-        p.then(() => {
-          if (el.src === SILENT_WAV_URI) {
-            el.pause();
-            el.currentTime = 0;
-          }
-        }).catch(() => {
-          unlockedAudioElements.delete(el);
-        });
-      }
-    }
-  } catch {
-    unlockedAudioElements.delete(el);
-  }
-}
-
   // Audio & Repeat Studio (Enforce minimum 7 repeats option + sequential lesson loop)
   const [reciterVoice, setReciterVoice] = useState<NooraniyaVoice>('Charon');
   const [readingMode, setReadingMode] = useState<'direct' | 'spelling'>('direct');
@@ -255,9 +314,11 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
   const [audioError, setAudioError] = useState('');
   const [currentRepeatDone, setCurrentRepeatDone] = useState(1);
 
-  const ttsCacheRef = useRef<Map<string, string>>(new Map());
-  const inflightAudioFetchRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const ttsCacheRef = useRef<Map<string, NooraniyaAudioEntry>>(new Map());
+  const inflightAudioFetchRef = useRef<Map<string, Promise<NooraniyaAudioEntry | null>>>(new Map());
+  const interactiveFetchCountRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(typeof Audio !== 'undefined' ? new Audio() : null);
+  const activeBufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const playbackSeqRef = useRef(0);
   const playbackRef = useRef({
     isPlaying: false,
@@ -368,11 +429,25 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     setIsPlaying(false);
     setAudioLoading(false);
     playbackRef.current.isPlaying = false;
+    if (activeBufferSourceRef.current) {
+      try {
+        activeBufferSourceRef.current.onended = null;
+        activeBufferSourceRef.current.stop();
+        activeBufferSourceRef.current.disconnect();
+      } catch {
+        // ignore already stopped source
+      }
+      activeBufferSourceRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current.currentTime = 0;
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
+      try {
+        audioRef.current.currentTime = 0;
+      } catch {
+        // ignore InvalidStateError before metadata loads
+      }
     }
   }, []);
 
@@ -382,8 +457,8 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       clearLiveMonitor();
       stopAudio();
       stopCoachSpeech();
-      for (const url of cache.values()) {
-        if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      for (const entry of cache.values()) {
+        if (entry.src.startsWith('blob:')) URL.revokeObjectURL(entry.src);
       }
       cache.clear();
       if (speechRecRef.current) {
@@ -413,8 +488,9 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     async (
       ttsText: string,
       voiceOverride?: NooraniyaVoice,
-      modeOverride?: NooraniyaTimingMode
-    ): Promise<string | null> => {
+      modeOverride?: NooraniyaTimingMode,
+      opts?: { isPrewarm?: boolean }
+    ): Promise<NooraniyaAudioEntry | null> => {
       const clean = ttsText.trim();
       const voice = voiceOverride ?? playbackRef.current.reciterVoice;
       const timingMode = modeOverride ?? 'letter';
@@ -426,34 +502,54 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       const existingInflight = inflightAudioFetchRef.current.get(cacheKey);
       if (existingInflight) return existingInflight;
 
-      const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}&mode=${encodeURIComponent(timingMode)}`;
-      const fetchPromise = (async (): Promise<string | null> => {
+      const isPrewarm = Boolean(opts?.isPrewarm);
+      const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}&mode=${encodeURIComponent(timingMode)}${isPrewarm ? '&prewarm=1' : ''}`;
+      const fetchPromise = (async (): Promise<NooraniyaAudioEntry | null> => {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), isPrewarm ? 9000 : 12000);
+        let shouldTryPostFallback = false;
         try {
-          const res = await fetch(audioUrl);
+          const res = await fetch(audioUrl, { signal: controller.signal });
           if (res.ok) {
-            const blob = await res.blob();
-            if (blob.size > 60) {
+            const arrayBuffer = await res.arrayBuffer();
+            if (arrayBuffer.byteLength > 60) {
+              const mime = res.headers.get('content-type') || 'audio/wav';
+              const blob = new Blob([arrayBuffer], { type: mime });
               const objUrl = URL.createObjectURL(blob);
-              ttsCacheRef.current.set(cacheKey, objUrl);
-              return objUrl;
+              const entry: NooraniyaAudioEntry = { src: objUrl, arrayBuffer };
+              ttsCacheRef.current.set(cacheKey, entry);
+              return entry;
             }
           }
-          if (res.status === 429) {
+          // Only retry POST if GET route is missing/not allowed; avoid duplicating upstream/429/5xx failures
+          if (res.status === 404 || res.status === 405) {
+            shouldTryPostFallback = true;
+          } else {
             return null;
           }
-        } catch {
-          // try POST fallback below
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return null;
+          }
+          shouldTryPostFallback = !isPrewarm;
+        } finally {
+          window.clearTimeout(timeoutId);
         }
+
+        if (!shouldTryPostFallback) return null;
 
         try {
           const res = await apiFetch<{ audioBase64?: string; mimeType?: string }>('/api/nooraniya/speak', {
             method: 'POST',
-            body: JSON.stringify({ text: clean, voice, mode: timingMode }),
+            body: JSON.stringify({ text: clean, voice, mode: timingMode, prewarm: isPrewarm }),
           });
           if (res.audioBase64) {
-            const src = `data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`;
-            ttsCacheRef.current.set(cacheKey, src);
-            return src;
+            const mime = res.mimeType || 'audio/wav';
+            const src = `data:${mime};base64,${res.audioBase64}`;
+            const arrayBuffer = decodeBase64ToArrayBuffer(res.audioBase64);
+            const entry: NooraniyaAudioEntry = { src, arrayBuffer };
+            ttsCacheRef.current.set(cacheKey, entry);
+            return entry;
           }
         } catch {
           // handled by caller
@@ -481,11 +577,15 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
     const warmSequentially = async () => {
       for (const item of windowItems) {
         if (cancelled) return;
+        while (interactiveFetchCountRef.current > 0) {
+          if (cancelled) return;
+          await new Promise((r) => window.setTimeout(r, 150));
+        }
         const spoken = getSpokenTextForItem(item, readingMode).trim();
         const timingMode = getTimingModeForItem(item, lessonNumber, readingMode);
         const key = `${reciterVoice}|${timingMode}|${spoken}`;
         if (!spoken || ttsCacheRef.current.has(key)) continue;
-        await fetchOrGetTileAudioSrc(spoken, reciterVoice, timingMode);
+        await fetchOrGetTileAudioSrc(spoken, reciterVoice, timingMode, { isPrewarm: true });
         if (cancelled) return;
         await new Promise((r) => window.setTimeout(r, 140));
       }
@@ -493,7 +593,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
 
     const startTimer = window.setTimeout(() => {
       void warmSequentially();
-    }, 60);
+    }, 220);
 
     return () => {
       cancelled = true;
@@ -515,7 +615,7 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
         const next = items[idx + offset];
         if (next) {
           const timingMode = getTimingModeForItem(next, curLesson, curReadingMode);
-          void fetchOrGetTileAudioSrc(getSpokenTextForItem(next), curVoice, timingMode);
+          void fetchOrGetTileAudioSrc(getSpokenTextForItem(next), curVoice, timingMode, { isPrewarm: true });
         }
       }
     },
@@ -538,7 +638,15 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
       if (!alreadyCached) {
         setAudioLoading(true);
       }
-      const src = await fetchOrGetTileAudioSrc(spokenText, playbackRef.current.reciterVoice, timingMode);
+      interactiveFetchCountRef.current += 1;
+      let entry: NooraniyaAudioEntry | null = null;
+      try {
+        entry = await fetchOrGetTileAudioSrc(spokenText, playbackRef.current.reciterVoice, timingMode, {
+          isPrewarm: false,
+        });
+      } finally {
+        interactiveFetchCountRef.current = Math.max(0, interactiveFetchCountRef.current - 1);
+      }
       if (playbackSeqRef.current !== mySeq) {
         setAudioLoading(false);
         return;
@@ -553,7 +661,6 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
           if (playbackSeqRef.current !== mySeq) return;
           const elapsed = Date.now() - startedAt;
           if (elapsed < 180) {
-            // Browser speech engine did NOT produce audible output; halt cleanly instead of silently skipping boxes
             const errMsg =
               langRef.current === 'ar'
                 ? 'تعذر تشغيل الصوت الآن. اضغط مرة أخرى للمحاولة.'
@@ -569,31 +676,88 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
         });
       };
 
-      if (src) {
-        const audio = audioRef.current ?? new Audio();
-        audioRef.current = audio;
-        audio.pause();
-        audio.src = src;
-        audio.playbackRate = rate;
-        audio.currentTime = 0;
-        let finished = false;
-        const finishSafely = () => {
-          if (finished || playbackSeqRef.current !== mySeq) return;
-          finished = true;
-          onFinished?.();
-        };
-        audio.onended = finishSafely;
-        audio.onerror = () => {
-          if (playbackSeqRef.current === mySeq) {
-            handleAudioFailure();
-          }
-        };
+      if (!entry) {
+        handleAudioFailure();
+        return;
+      }
+
+      let finished = false;
+      const finishSafely = () => {
+        if (finished || playbackSeqRef.current !== mySeq) return;
+        finished = true;
+        onFinished?.();
+      };
+
+      // Primary: Web Audio API playback (immune to mobile user-gesture expiry after async fetches)
+      const ctx = getNooraniyaAudioCtx();
+      if (ctx && (entry.decodedBuffer || entry.arrayBuffer)) {
         try {
-          await audio.play();
+          if (ctx.state === 'suspended') {
+            await Promise.race([
+              ctx.resume(),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 600)),
+            ]);
+          }
+          if (playbackSeqRef.current !== mySeq) return;
+          if (ctx.state === 'running') {
+            let audioBuf = entry.decodedBuffer;
+            if (!audioBuf && entry.arrayBuffer) {
+              audioBuf = await ctx.decodeAudioData(entry.arrayBuffer.slice(0));
+              entry.decodedBuffer = audioBuf;
+            }
+            if (playbackSeqRef.current !== mySeq) return;
+            if (audioBuf) {
+              if (activeBufferSourceRef.current) {
+                try {
+                  activeBufferSourceRef.current.onended = null;
+                  activeBufferSourceRef.current.stop();
+                  activeBufferSourceRef.current.disconnect();
+                } catch {
+                  // ignore
+                }
+                activeBufferSourceRef.current = null;
+              }
+              const source = ctx.createBufferSource();
+              source.buffer = audioBuf;
+              source.playbackRate.value = rate;
+              source.connect(ctx.destination);
+              source.onended = () => {
+                if (activeBufferSourceRef.current === source) {
+                  activeBufferSourceRef.current = null;
+                }
+                finishSafely();
+              };
+              activeBufferSourceRef.current = source;
+              source.start(0);
+              return;
+            }
+          }
         } catch {
+          // Fall back to HTMLAudioElement below
+        }
+      }
+
+      // Fallback: HTMLAudioElement playback
+      const audio = audioRef.current ?? new Audio();
+      audioRef.current = audio;
+      audio.pause();
+      audio.onended = finishSafely;
+      audio.onerror = () => {
+        if (playbackSeqRef.current === mySeq) {
           handleAudioFailure();
         }
-      } else {
+      };
+      audio.src = entry.src;
+      audio.playbackRate = rate;
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore before metadata
+      }
+      audio.load();
+      try {
+        await audio.play();
+      } catch {
         handleAudioFailure();
       }
     },
@@ -1826,7 +1990,12 @@ function unlockAudioElement(el: HTMLAudioElement | null): void {
                       ? 'Teacher Voice & Repeat (7x+)'
                       : 'የመምህር ድምጽ እና መደጋገም (ቢያንስ 7x)'}
                 </h2>
-                {audioLoading && <Loader2 className="size-4 animate-spin text-primary" />}
+                {audioLoading && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    {lang === 'ar' ? 'جاري التحميل…' : lang === 'en' ? 'Preparing…' : 'ድምጽ እየተዘጋጀ…'}
+                  </span>
+                )}
               </div>
 
               {/* Active Box Spotlight */}

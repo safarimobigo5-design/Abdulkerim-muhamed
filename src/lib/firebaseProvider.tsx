@@ -431,12 +431,21 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   }, [flushPendingWrites, updateConnectionState]);
 
   useEffect(() => {
+    let settled = false;
+    const readyTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setAuthReady(true);
+      }
+    }, 1500);
     void consumeGoogleRedirectResult().then((redirectUser) => {
       if (redirectUser) {
         setFirebaseUser(redirectUser);
       }
     });
     const unsub = onAuthStateChanged(auth, (user) => {
+      settled = true;
+      window.clearTimeout(readyTimer);
       setFirebaseUser(user);
       setAuthReady(true);
       if (!user || !user.emailVerified) {
@@ -444,7 +453,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         setLastSyncError(null);
       }
     });
-    return () => unsub();
+    return () => {
+      window.clearTimeout(readyTimer);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {

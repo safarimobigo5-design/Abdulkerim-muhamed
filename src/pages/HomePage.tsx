@@ -12,7 +12,6 @@ import {
   Mail,
   MapPin,
   Menu,
-  MessageCircle,
   MessageSquare,
   Phone,
   Play,
@@ -22,7 +21,6 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
-  Video,
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -32,9 +30,17 @@ import { PublicRegisterForm } from '../components/PublicRegisterForm.tsx';
 import { PublicRegistrationLookup } from '../components/PublicRegistrationLookup.tsx';
 import { PWAInstallButton } from '../components/PWAControls.tsx';
 import { SafinatAiAssistant } from '../components/SafinatAiAssistant.tsx';
+import {
+  EmailBrandIcon,
+  ImoBrandIcon,
+  PhoneBrandIcon,
+  TelegramBrandIcon,
+  TikTokBrandIcon,
+  WhatsAppBrandIcon,
+} from '../components/SocialBrandIcons.tsx';
 import { Button, Field, Input, LanguageSwitch, Modal, Select, Textarea } from '../components/ui.tsx';
 import { SAFINAT_CHAPTERS } from '../data/safinatChapters.ts';
-import { apiFetch } from '../lib/api.tsx';
+import { apiFetch, useToast } from '../lib/api.tsx';
 import { CENTER_LOGO_URL, extractVideoEmbedInfo, resolveCenterImage } from '../lib/centerAssets.ts';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
@@ -42,6 +48,7 @@ import type { BlogPost, CenterMediaItem, PublicSiteBundle } from '../shared/type
 
 export function HomePage() {
   const { t, lang } = useI18n();
+  const toast = useToast();
   const [regTab, setRegTab] = useState<'register' | 'status'>('register');
   const [lookupSeed, setLookupSeed] = useState<{ code: string; phone: string }>({
     code: '',
@@ -139,20 +146,37 @@ export function HomePage() {
         : profile.about_en
       : t('studentPortalOnlyDesc');
 
+  const rawPhone = (profile?.phone ?? '').trim();
   const contactPhoneDisplay =
-    !profile?.phone || profile.phone === '+251 911 200 101' ? '0971307180' : profile.phone;
+    !rawPhone || rawPhone === '+251 911 200 101' || rawPhone === '+271971307180'
+      ? '0971307180'
+      : rawPhone;
   const contactPhoneHref = contactPhoneDisplay.startsWith('0')
     ? `tel:+251${contactPhoneDisplay.slice(1).replace(/\s+/g, '')}`
     : `tel:${contactPhoneDisplay.replace(/\s+/g, '')}`;
-  const contactWhatsappDisplay = (profile?.whatsapp ?? '').trim() || '0971307280';
-  const contactWhatsappDigits = contactWhatsappDisplay.replace(/\D+/g, '');
-  const contactWhatsappHref = contactWhatsappDigits.startsWith('0')
-    ? `https://wa.me/251${contactWhatsappDigits.slice(1)}`
-    : `https://wa.me/${contactWhatsappDigits || '251971307280'}`;
-  const contactImoDisplay = (profile?.imo ?? '').trim() || '0971307280';
-  const contactImoHref = contactImoDisplay.startsWith('0')
-    ? `tel:+251${contactImoDisplay.slice(1).replace(/\s+/g, '')}`
-    : `tel:${contactImoDisplay.replace(/\s+/g, '')}`;
+
+  const rawWhatsapp = (profile?.whatsapp ?? '').trim();
+  const contactWhatsappDisplay =
+    !rawWhatsapp || rawWhatsapp === '0971307280' || rawWhatsapp === '+251971307280'
+      ? '0971307180'
+      : rawWhatsapp;
+  const contactWhatsappDigitsRaw = contactWhatsappDisplay.replace(/\D+/g, '') || '0971307180';
+  const contactWhatsappIntl = contactWhatsappDigitsRaw.startsWith('0')
+    ? `251${contactWhatsappDigitsRaw.slice(1)}`
+    : contactWhatsappDigitsRaw;
+  const contactWhatsappHref = `https://wa.me/${contactWhatsappIntl}`;
+
+  const rawImo = (profile?.imo ?? '').trim();
+  const contactImoDisplay =
+    !rawImo || rawImo === '0971307280' || rawImo === '+251971307280'
+      ? '0971307180'
+      : rawImo;
+  const contactImoDigitsRaw = contactImoDisplay.replace(/\D+/g, '') || '0971307180';
+  const contactImoIntl = contactImoDigitsRaw.startsWith('0')
+    ? `251${contactImoDigitsRaw.slice(1)}`
+    : contactImoDigitsRaw;
+  const contactImoTelHref = `tel:+${contactImoIntl}`;
+
   const contactEmail =
     !profile?.email || profile.email === 'info@alfewzacademy.et'
       ? 'info@alfalahcenter.et'
@@ -161,6 +185,15 @@ export function HomePage() {
     !profile?.telegram_url || profile.telegram_url === 'https://t.me/alfewzacademy'
       ? 'https://t.me/alfelahacadamy'
       : profile.telegram_url;
+  const contactTiktokUrl =
+    (profile?.tiktok_url ?? '').trim() || 'https://www.tiktok.com/@alfelahacadamy';
+  const contactTiktokHandle =
+    contactTiktokUrl.match(/(@[^/?#]+)/)?.[1] || contactTiktokUrl;
+
+  function handleImoAction() {
+    navigator.clipboard?.writeText(contactImoDisplay).catch(() => {});
+    toast.success(t('imoCopiedToast', { number: contactImoDisplay }));
+  }
 
   const blogPosts = bundle?.blogPosts ?? [];
   const allMedia = bundle?.mediaItems ?? [];
@@ -191,13 +224,13 @@ export function HomePage() {
           alternateName: profile?.name_am || 'አል-ፈላህ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል',
           description: profile?.about_en || centerAbout,
           email: profile?.email || undefined,
-          telephone: profile?.phone || undefined,
+          telephone: contactPhoneDisplay || undefined,
           address: {
             '@type': 'PostalAddress',
             streetAddress: profile?.address_en || 'Addis Ababa, Ethiopia',
             addressCountry: 'ET',
           },
-          sameAs: profile?.telegram_url ? [profile.telegram_url] : undefined,
+          sameAs: [contactTelegramUrl, contactTiktokUrl].filter(Boolean),
         },
         {
           '@type': 'Book',
@@ -1212,17 +1245,62 @@ export function HomePage() {
         </section>
 
         {/* Direct Contact Section (ያግኙን / Contact Us) */}
-        <section id="contact" className="space-y-6">
-          <div>
-            <p className="text-xs font-semibold tracking-wide text-primary">
-              {t('contactSectionEyebrow')}
-            </p>
-            <h2 className="mt-1 font-display text-3xl font-semibold text-foreground [text-wrap:balance]">
-              {t('contactSectionTitle')}
-            </h2>
-            <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-              {t('contactSectionSub')}
-            </p>
+        <section id="contact" className="scroll-mt-24 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold tracking-wide text-primary">
+                {t('contactSectionEyebrow')}
+              </p>
+              <h2 className="mt-1 font-display text-3xl font-semibold text-foreground [text-wrap:balance]">
+                {t('contactSectionTitle')}
+              </h2>
+              <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+                {t('contactSectionSub')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <a
+                href={contactWhatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t('contactWhatsappLabel')}
+                aria-label={t('contactWhatsappLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <WhatsAppBrandIcon className="size-10" />
+              </a>
+              <a
+                href="https://imo.im"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleImoAction}
+                title={t('contactImoLabel')}
+                aria-label={t('contactImoLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <ImoBrandIcon className="size-10" />
+              </a>
+              <a
+                href={contactTelegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t('contactLinkLabel')}
+                aria-label={t('contactLinkLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <TelegramBrandIcon className="size-10" />
+              </a>
+              <a
+                href={contactTiktokUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t('contactTiktokLabel')}
+                aria-label={t('contactTiktokLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <TikTokBrandIcon className="size-10" />
+              </a>
+            </div>
           </div>
 
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -1231,10 +1309,13 @@ export function HomePage() {
               className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
             >
               <div>
-                <p className="text-xs font-medium text-muted-foreground">{t('contactPhoneLabel')}</p>
+                <div className="flex items-center gap-3">
+                  <PhoneBrandIcon className="size-11" />
+                  <p className="text-sm font-semibold text-foreground">{t('contactPhoneLabel')}</p>
+                </div>
                 <p
                   dir="ltr"
-                  className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-primary"
+                  className="mt-4 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-primary"
                 >
                   {contactPhoneDisplay}
                 </p>
@@ -1249,39 +1330,105 @@ export function HomePage() {
               href={contactWhatsappHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-emerald-500/50"
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-[#25D366]/60"
             >
               <div>
-                <p className="text-xs font-medium text-muted-foreground">{t('contactWhatsappLabel')}</p>
+                <div className="flex items-center gap-3">
+                  <WhatsAppBrandIcon className="size-11" />
+                  <p className="text-sm font-semibold text-foreground">{t('contactWhatsappLabel')}</p>
+                </div>
                 <p
                   dir="ltr"
-                  className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-emerald-700"
+                  className="mt-4 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-emerald-700"
                 >
                   {contactWhatsappDisplay}
                 </p>
               </div>
               <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                <MessageCircle className="size-3.5" />
+                <ExternalLink className="size-3.5" />
                 {t('contactWhatsappNow')}
               </p>
             </a>
 
-            <a
-              href={contactImoHref}
-              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
-            >
+            <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-[#0095FF]/55">
               <div>
-                <p className="text-xs font-medium text-muted-foreground">{t('contactImoLabel')}</p>
+                <div className="flex items-center gap-3">
+                  <ImoBrandIcon className="size-11" />
+                  <p className="text-sm font-semibold text-foreground">{t('contactImoLabel')}</p>
+                </div>
                 <p
                   dir="ltr"
-                  className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground group-hover:text-primary"
+                  className="mt-4 font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground"
                 >
                   {contactImoDisplay}
                 </p>
               </div>
-              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
-                <Video className="size-3.5" />
-                {t('contactImoNow')}
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <a
+                  href="https://imo.im"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleImoAction}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0095FF]/12 px-2.5 py-1.5 text-xs font-semibold text-[#0078E8] transition-colors hover:bg-[#0095FF]/20"
+                >
+                  <ExternalLink className="size-3.5" />
+                  {t('contactImoCopyOpen')}
+                </a>
+                <a
+                  href="imo://"
+                  onClick={handleImoAction}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+                >
+                  {t('contactImoAppBtn')}
+                </a>
+              </div>
+            </div>
+
+            <a
+              href={contactTelegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-[#229ED9]/60"
+            >
+              <div>
+                <div className="flex items-center gap-3">
+                  <TelegramBrandIcon className="size-11" />
+                  <p className="text-sm font-semibold text-foreground">{t('contactLinkLabel')}</p>
+                </div>
+                <p
+                  dir="ltr"
+                  className="mt-4 break-all font-mono text-base font-semibold text-foreground group-hover:text-[#229ED9]"
+                >
+                  {contactTelegramUrl}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#229ED9]">
+                <ExternalLink className="size-3.5" />
+                {t('contactOpenTelegram')}
+              </p>
+            </a>
+
+            <a
+              href={contactTiktokUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-foreground/45"
+            >
+              <div>
+                <div className="flex items-center gap-3">
+                  <TikTokBrandIcon className="size-11" />
+                  <p className="text-sm font-semibold text-foreground">{t('contactTiktokLabel')}</p>
+                </div>
+                <p
+                  dir="ltr"
+                  className="mt-4 break-all font-mono text-lg font-bold text-foreground group-hover:text-primary"
+                >
+                  {contactTiktokHandle}
+                </p>
+              </div>
+              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <ExternalLink className="size-3.5" />
+                {t('contactOpenTiktok')}
               </p>
             </a>
 
@@ -1290,10 +1437,13 @@ export function HomePage() {
               className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
             >
               <div>
-                <p className="text-xs font-medium text-muted-foreground">{t('contactEmailLabel')}</p>
+                <div className="flex items-center gap-3">
+                  <EmailBrandIcon className="size-11" />
+                  <p className="text-sm font-semibold text-foreground">{t('contactEmailLabel')}</p>
+                </div>
                 <p
                   dir="ltr"
-                  className="mt-2 break-all font-mono text-lg font-semibold text-foreground group-hover:text-primary"
+                  className="mt-4 break-all font-mono text-lg font-semibold text-foreground group-hover:text-primary"
                 >
                   {contactEmail}
                 </p>
@@ -1303,27 +1453,6 @@ export function HomePage() {
                 {t('contactEmailNow')}
               </p>
             </a>
-
-            <a
-              href={contactTelegramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-6 shadow-soft transition-colors hover:border-primary/45"
-            >
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">{t('contactLinkLabel')}</p>
-                <p
-                  dir="ltr"
-                  className="mt-2 break-all font-mono text-base font-semibold text-foreground group-hover:text-primary"
-                >
-                  {contactTelegramUrl}
-                </p>
-              </div>
-              <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
-                <ExternalLink className="size-3.5" />
-                {t('contactOpenTelegram')}
-              </p>
-            </a>
           </div>
         </section>
       </main>
@@ -1331,21 +1460,66 @@ export function HomePage() {
       {/* Clean Grounded Footer */}
       <footer className="border-t border-border bg-card/70">
         <div className="mx-auto grid max-w-6xl gap-6 px-6 py-10 text-xs text-muted-foreground sm:grid-cols-2 lg:grid-cols-3">
-          <div className="flex items-start gap-3">
-            <img
-              src={CENTER_LOGO_URL}
-              alt={centerTitle}
-              referrerPolicy="no-referrer"
-              className="size-12 shrink-0 rounded-xl bg-white p-1 object-contain shadow-soft ring-1 ring-border"
-            />
-            <div className="space-y-1.5">
-              <p className="font-display text-base font-semibold text-foreground">{centerTitle}</p>
-              <p>{centerTagline}</p>
+          <div className="space-y-3">
+            <div className="flex items-start gap-3">
+              <img
+                src={CENTER_LOGO_URL}
+                alt={centerTitle}
+                referrerPolicy="no-referrer"
+                className="size-12 shrink-0 rounded-xl bg-white p-1 object-contain shadow-soft ring-1 ring-border"
+              />
+              <div className="space-y-1.5">
+                <p className="font-display text-base font-semibold text-foreground">{centerTitle}</p>
+                <p>{centerTagline}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <a
+                href={contactWhatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t('contactWhatsappLabel')}
+                aria-label={t('contactWhatsappLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <WhatsAppBrandIcon className="size-9" />
+              </a>
+              <a
+                href="https://imo.im"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleImoAction}
+                title={t('contactImoLabel')}
+                aria-label={t('contactImoLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <ImoBrandIcon className="size-9" />
+              </a>
+              <a
+                href={contactTelegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t('contactLinkLabel')}
+                aria-label={t('contactLinkLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <TelegramBrandIcon className="size-9" />
+              </a>
+              <a
+                href={contactTiktokUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t('contactTiktokLabel')}
+                aria-label={t('contactTiktokLabel')}
+                className="transition-transform hover:scale-105"
+              >
+                <TikTokBrandIcon className="size-9" />
+              </a>
             </div>
           </div>
           <div className="space-y-2">
             <p className="flex items-center gap-2">
-              <Phone className="size-3.5 shrink-0 text-primary" />
+              <PhoneBrandIcon className="size-5 rounded-md" />
               <a
                 href={contactPhoneHref}
                 dir="ltr"
@@ -1355,7 +1529,7 @@ export function HomePage() {
               </a>
             </p>
             <p className="flex items-center gap-2">
-              <MessageCircle className="size-3.5 shrink-0 text-emerald-700" />
+              <WhatsAppBrandIcon className="size-5 rounded-md" />
               <span>{t('contactWhatsappLabel')}:</span>
               <a
                 href={contactWhatsappHref}
@@ -1368,10 +1542,11 @@ export function HomePage() {
               </a>
             </p>
             <p className="flex items-center gap-2">
-              <Video className="size-3.5 shrink-0 text-primary" />
+              <ImoBrandIcon className="size-5 rounded-md" />
               <span>{t('contactImoLabel')}:</span>
               <a
-                href={contactImoHref}
+                href={contactImoTelHref}
+                onClick={handleImoAction}
                 dir="ltr"
                 className="font-mono font-medium text-foreground hover:text-primary hover:underline"
               >
@@ -1389,7 +1564,7 @@ export function HomePage() {
               </a>
             </p>
             <p className="flex items-center gap-2">
-              <ExternalLink className="size-3.5 shrink-0 text-primary" />
+              <TelegramBrandIcon className="size-5 rounded-md" />
               <a
                 href={contactTelegramUrl}
                 target="_blank"
@@ -1398,6 +1573,18 @@ export function HomePage() {
                 className="font-mono font-medium text-foreground hover:text-primary hover:underline"
               >
                 {contactTelegramUrl}
+              </a>
+            </p>
+            <p className="flex items-center gap-2">
+              <TikTokBrandIcon className="size-5 rounded-md" />
+              <a
+                href={contactTiktokUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                dir="ltr"
+                className="font-mono font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {contactTiktokHandle}
               </a>
             </p>
             {profile && (

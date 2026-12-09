@@ -1006,24 +1006,25 @@ POST ${origin}/api/public/comments`;
                     <Input
                       value={profile.phone}
                       onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                      placeholder="0971307180"
                     />
                   </Field>
                   <Field label={t('contactWhatsappLabel')}>
                     <Input
                       value={profile.whatsapp ?? ''}
                       onChange={(e) => setProfile({ ...profile, whatsapp: e.target.value })}
-                      placeholder="0971307280"
+                      placeholder="0971307180"
                     />
                   </Field>
                   <Field label={t('contactImoLabel')}>
                     <Input
                       value={profile.imo ?? ''}
                       onChange={(e) => setProfile({ ...profile, imo: e.target.value })}
-                      placeholder="0971307280"
+                      placeholder="0971307180"
                     />
                   </Field>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-3">
                   <Field label={t('email')}>
                     <Input
                       type="email"
@@ -1037,6 +1038,14 @@ POST ${origin}/api/public/comments`;
                       value={profile.telegram_url}
                       onChange={(e) => setProfile({ ...profile, telegram_url: e.target.value })}
                       placeholder="https://t.me/..."
+                    />
+                  </Field>
+                  <Field label={t('tiktokUrlLabel')}>
+                    <Input
+                      type="url"
+                      value={profile.tiktok_url ?? ''}
+                      onChange={(e) => setProfile({ ...profile, tiktok_url: e.target.value })}
+                      placeholder="https://www.tiktok.com/@..."
                     />
                   </Field>
                 </div>

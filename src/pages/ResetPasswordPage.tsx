@@ -3,7 +3,7 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, ShieldChec
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch } from '../components/ui.tsx';
 import { apiFetch, getStoredToken, setStoredToken, useToast } from '../lib/api.tsx';
-import { GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
+import { EFFECTIVE_FIREBASE_PROJECT_ID, GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
@@ -105,7 +105,9 @@ export function ResetPasswordPage() {
         role: returnRole,
         newPassword,
         ...(currentPassword ? { currentPassword } : {}),
-        ...(payload.idToken ? { idToken: payload.idToken } : {}),
+        ...(payload.idToken
+          ? { idToken: payload.idToken, clientProjectId: EFFECTIVE_FIREBASE_PROJECT_ID }
+          : {}),
         ...(payload.recoveryKey ? { recoveryKey: payload.recoveryKey } : {}),
       }),
     });
@@ -185,6 +187,12 @@ export function ResetPasswordPage() {
         friendly = t('googleAdminOnlyError');
       } else if (code === 'ADMIN_EMAIL_RESTRICTED') {
         friendly = t('adminEmailRestrictedError');
+      } else if (code === 'GOOGLE_PROJECT_MISMATCH') {
+        friendly = t('googleProjectMismatchError');
+      } else if (code === 'GOOGLE_EMAIL_UNVERIFIED') {
+        friendly = t('googleEmailUnverifiedError');
+      } else if (code === 'Invalid or expired Google token') {
+        friendly = t('googleTokenExpiredError');
       } else if (code.includes('auth/unauthorized-domain')) {
         const domain = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
         setUnauthorizedDomain(domain);

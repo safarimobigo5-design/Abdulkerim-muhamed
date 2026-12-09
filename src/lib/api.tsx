@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isAdminOrOwnerRole } from '../shared/roles.ts';
+import { EFFECTIVE_FIREBASE_PROJECT_ID } from './firebase.ts';
 import { useFirebase } from './firebaseProvider.tsx';
 import { useI18n } from './i18n.tsx';
 import type {
@@ -57,11 +58,13 @@ export function getClientLocalClock(): { localTime: string; localDate: string } 
 export class ApiError extends Error {
   status: number;
   allowedRoles?: Role[];
+  detailCode?: string;
 
-  constructor(message: string, status: number, allowedRoles?: Role[]) {
+  constructor(message: string, status: number, allowedRoles?: Role[], detailCode?: string) {
     super(message);
     this.status = status;
     this.allowedRoles = allowedRoles;
+    this.detailCode = detailCode;
   }
 }
 
@@ -87,13 +90,13 @@ export async function apiFetch<T>(
   const res = await fetch(resolveApiUrl(path), { ...options, headers });
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const rawText = await res.text();
-  let data: { error?: string; allowedRoles?: Role[] } = {};
+  let data: { error?: string; allowedRoles?: Role[]; detailCode?: string } = {};
   let parsedJson = false;
   if (rawText.trim()) {
     try {
       const parsed = JSON.parse(rawText);
       if (parsed && typeof parsed === 'object') {
-        data = parsed as { error?: string; allowedRoles?: Role[] };
+        data = parsed as { error?: string; allowedRoles?: Role[]; detailCode?: string };
         parsedJson = true;
       }
     } catch {
@@ -108,7 +111,8 @@ export async function apiFetch<T>(
     throw new ApiError(
       data.error || (!parsedJson && contentType.includes('text/html') ? 'API_UNAVAILABLE' : `Request failed (${res.status})`),
       res.status,
-      Array.isArray(data.allowedRoles) ? data.allowedRoles : undefined
+      Array.isArray(data.allowedRoles) ? data.allowedRoles : undefined,
+      typeof data.detailCode === 'string' ? data.detailCode : undefined
     );
   }
 
@@ -247,7 +251,13 @@ export function AppDataProvider({
     const { localTime, localDate } = getClientLocalClock();
     const fbRes = await apiFetch<{ token: string; user: PublicUser }>('/api/auth/firebase', {
       method: 'POST',
-      body: JSON.stringify({ idToken, role, localTime, localDate }),
+      body: JSON.stringify({
+        idToken,
+        role,
+        localTime,
+        localDate,
+        clientProjectId: EFFECTIVE_FIREBASE_PROJECT_ID,
+      }),
     });
     if (fbRes?.token) {
       setStoredToken(fbRes.token);
@@ -275,9 +285,10 @@ export function AppDataProvider({
   );
 
   const refresh = useCallback(async () => {
+    const needsFirebaseWait = !getStoredToken() && isAdminOrOwnerRole(role) && !authReady;
     try {
       if (!getStoredToken()) {
-        if (!authReady) return;
+        if (needsFirebaseWait) return;
         if (firebaseUser && isAdminOrOwnerRole(role)) {
           await exchangeFirebaseToken();
         }
@@ -305,7 +316,7 @@ export function AppDataProvider({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (authReady || getStoredToken()) {
+      if (!needsFirebaseWait) {
         setLoading(false);
       }
     }

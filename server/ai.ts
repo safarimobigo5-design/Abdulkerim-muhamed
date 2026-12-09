@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   GoogleGenAI,
@@ -1520,6 +1521,7 @@ export async function verifyQuranRecitationAudio(opts: {
 const nooraniyaTtsCache = new Map<string, { audioBase64: string; mimeType: string; expiresAt: number }>();
 const inflightNooraniyaTts = new Map<string, Promise<{ audioBase64: string; mimeType: string }>>();
 const NOORANIYA_CACHE_DIR = path.resolve(process.cwd(), 'data', 'nooraniya-audio-cache');
+const NOORANIYA_CACHE_DIR_FALLBACK = path.join(os.tmpdir(), 'alfewz-nooraniya-cache');
 
 export type NooraniyaVoiceId = 'Charon' | 'Kore' | 'Fenrir' | 'Aoede' | 'Zephyr';
 
@@ -1654,31 +1656,36 @@ function resolveGeminiTtsVoice(voice: NooraniyaVoiceId): 'Charon' | 'Kore' | 'Fe
 }
 
 function getDiskCachedNooraniya(cacheKey: string): { audioBase64: string; mimeType: string } | null {
-  try {
-    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
-    const filePath = path.join(NOORANIYA_CACHE_DIR, `${hash}.wav`);
-    if (fs.existsSync(filePath)) {
-      const buf = fs.readFileSync(filePath);
-      if (buf.length > 44) {
-        return { audioBase64: buf.toString('base64'), mimeType: 'audio/wav' };
+  const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+  for (const dir of [NOORANIYA_CACHE_DIR, NOORANIYA_CACHE_DIR_FALLBACK]) {
+    try {
+      const filePath = path.join(dir, `${hash}.wav`);
+      if (fs.existsSync(filePath)) {
+        const buf = fs.readFileSync(filePath);
+        if (buf.length > 44) {
+          return { audioBase64: buf.toString('base64'), mimeType: 'audio/wav' };
+        }
       }
+    } catch {
+      // ignore cache read errors
     }
-  } catch {
-    // ignore cache read errors
   }
   return null;
 }
 
 function saveDiskCachedNooraniya(cacheKey: string, audioBase64: string): void {
-  try {
-    if (!fs.existsSync(NOORANIYA_CACHE_DIR)) {
-      fs.mkdirSync(NOORANIYA_CACHE_DIR, { recursive: true });
+  const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+  const wavBuf = Buffer.from(audioBase64, 'base64');
+  for (const dir of [NOORANIYA_CACHE_DIR, NOORANIYA_CACHE_DIR_FALLBACK]) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(path.join(dir, `${hash}.wav`), wavBuf);
+      return;
+    } catch {
+      // try fallback dir
     }
-    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
-    const filePath = path.join(NOORANIYA_CACHE_DIR, `${hash}.wav`);
-    fs.writeFileSync(filePath, Buffer.from(audioBase64, 'base64'));
-  } catch {
-    // ignore disk cache errors
   }
 }
 
@@ -1692,17 +1699,32 @@ export function isNooraniyaTileCached(
   const cacheKey = buildNooraniyaCacheKey(resolvedVoice, mode, cleanText);
   if (nooraniyaTtsCache.has(cacheKey)) return true;
   const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
-  return fs.existsSync(path.join(NOORANIYA_CACHE_DIR, `${hash}.wav`));
+  return (
+    fs.existsSync(path.join(NOORANIYA_CACHE_DIR, `${hash}.wav`)) ||
+    fs.existsSync(path.join(NOORANIYA_CACHE_DIR_FALLBACK, `${hash}.wav`))
+  );
 }
 
 let nooraniyaTtsCooldownUntil = 0;
 let nooraniyaActiveSynth = 0;
-const nooraniyaSynthQueue: Array<() => void> = [];
+const nooraniyaSynthQueue: Array<{ priority: 'high' | 'low'; resolve: () => void }> = [];
 
-async function withNooraniyaSynthSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (nooraniyaActiveSynth >= 2) {
+async function withNooraniyaSynthSlot<T>(
+  priority: 'high' | 'low',
+  fn: () => Promise<T>
+): Promise<T> {
+  if (nooraniyaActiveSynth >= 4) {
     await new Promise<void>((resolve) => {
-      nooraniyaSynthQueue.push(resolve);
+      if (priority === 'high') {
+        const firstLowIdx = nooraniyaSynthQueue.findIndex((item) => item.priority === 'low');
+        if (firstLowIdx >= 0) {
+          nooraniyaSynthQueue.splice(firstLowIdx, 0, { priority, resolve });
+        } else {
+          nooraniyaSynthQueue.push({ priority, resolve });
+        }
+      } else {
+        nooraniyaSynthQueue.push({ priority, resolve });
+      }
     });
   }
   nooraniyaActiveSynth += 1;
@@ -1711,7 +1733,7 @@ async function withNooraniyaSynthSlot<T>(fn: () => Promise<T>): Promise<T> {
   } finally {
     nooraniyaActiveSynth -= 1;
     const next = nooraniyaSynthQueue.shift();
-    if (next) next();
+    if (next) next.resolve();
   }
 }
 
@@ -1719,6 +1741,7 @@ export async function generateNooraniyaTileSpeech(opts: {
   text: string;
   voice?: NooraniyaVoiceId;
   mode?: NooraniyaTimingMode;
+  priority?: 'high' | 'low';
 }): Promise<{ audioBase64: string; mimeType: string }> {
   const cleanText = opts.text.trim().slice(0, 260);
   if (!cleanText) {
@@ -1800,16 +1823,17 @@ export async function generateNooraniyaTileSpeech(opts: {
     });
   };
 
-  const task = withNooraniyaSynthSlot(async () => {
+  const priority = opts.priority === 'low' ? 'low' : 'high';
+  const task = withNooraniyaSynthSlot(priority, async () => {
     let audioOut: { audioBase64: string; mimeType: string; durationSec?: number } | null = null;
     let lastError: unknown;
 
     if (Date.now() >= nooraniyaTtsCooldownUntil) {
       try {
         const firstAttempt = await synthesizeDirectTts('gemini-3.8-flash-lite-tts', timingSpec.style);
-        if (firstAttempt) {
+        if (firstAttempt && firstAttempt.durationSec > 0.1) {
           audioOut = firstAttempt;
-          if (firstAttempt.durationSec > timingSpec.maxExpectedSec) {
+          if (firstAttempt.durationSec > timingSpec.maxExpectedSec * 1.75) {
             try {
               const crispRetry = await synthesizeDirectTts(
                 'gemini-3.8-flash-tts',
@@ -1827,8 +1851,18 @@ export async function generateNooraniyaTileSpeech(opts: {
         }
       } catch (err) {
         lastError = err;
+        const errTxt = extractErrorText(err).toLowerCase();
+        const isAuthOrKeyErr =
+          errTxt.includes('403') ||
+          errTxt.includes('permission_denied') ||
+          errTxt.includes('api_key') ||
+          errTxt.includes('api key') ||
+          errTxt.includes('ai_credits');
+        if (isAuthOrKeyErr) {
+          mapAiError(err);
+        }
         try {
-          await new Promise((r) => setTimeout(r, 350));
+          await new Promise((r) => setTimeout(r, 150));
           const flashFallback = await synthesizeDirectTts('gemini-3.8-flash-tts', timingSpec.style);
           if (flashFallback && flashFallback.durationSec > 0.14) {
             audioOut = flashFallback;
@@ -1847,7 +1881,7 @@ export async function generateNooraniyaTileSpeech(opts: {
         const liveOut = await synthesizeSpeechViaLiveApi({
           text: cleanText,
           voice,
-          timeoutMs: 9_000,
+          timeoutMs: 6_500,
           systemInstruction: timingSpec.liveInstruction,
         });
         audioOut = cleanNooraniyaWavBase64(liveOut.audioBase64, {
