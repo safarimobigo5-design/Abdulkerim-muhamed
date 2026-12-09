@@ -25,7 +25,7 @@ import {
 import {
   OperationType,
   auth,
-  consumeGoogleRedirectResult,
+  consumeGoogleRedirectResultDetailed,
   db,
   handleFirestoreError,
   signInWithGoogle,
@@ -277,6 +277,8 @@ interface FirebaseCtx {
   cloudConnectionState: CloudConnectionState;
   lastSyncError: string | null;
   pendingSyncCount: number;
+  googleRedirectError: string | null;
+  clearGoogleRedirectError: () => void;
   retryCloudSync: () => Promise<void>;
   connectGoogle: (redirectRole?: Role) => Promise<User>;
   disconnectGoogle: () => Promise<void>;
@@ -330,6 +332,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [cloudConnectionState, setCloudConnectionState] = useState<CloudConnectionState>('idle');
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [googleRedirectError, setGoogleRedirectError] = useState<string | null>(null);
+
+  const clearGoogleRedirectError = useCallback(() => {
+    setGoogleRedirectError(null);
+  }, []);
 
   const pendingWritesRef = useRef<Map<string, () => Promise<void>>>(new Map());
   const flushTimerRef = useRef<number | null>(null);
@@ -438,9 +445,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         setAuthReady(true);
       }
     }, 1500);
-    void consumeGoogleRedirectResult().then((redirectUser) => {
-      if (redirectUser) {
-        setFirebaseUser(redirectUser);
+    void consumeGoogleRedirectResultDetailed().then((res) => {
+      if (res.user) {
+        setGoogleRedirectError(null);
+        setFirebaseUser(res.user);
+      } else if (res.error) {
+        setGoogleRedirectError(res.error);
       }
     });
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -1086,6 +1096,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       cloudConnectionState,
       lastSyncError,
       pendingSyncCount,
+      googleRedirectError,
+      clearGoogleRedirectError,
       retryCloudSync,
       connectGoogle,
       disconnectGoogle,
@@ -1112,6 +1124,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       cloudConnectionState,
       lastSyncError,
       pendingSyncCount,
+      googleRedirectError,
+      clearGoogleRedirectError,
       retryCloudSync,
       connectGoogle,
       disconnectGoogle,

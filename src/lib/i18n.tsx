@@ -1081,8 +1081,8 @@ const DICT: Record<string, [string, string]> = {
   ],
   directLoginLink: ['Direct login link (1-click)', 'ቀጥተኛ መግቢያ ሊንክ (ያለ ፓስወርድ)'],
   portalLinkInvalid: [
-    'This login link is invalid or has already been revoked. Please ask Admin for a new link.',
-    'ይህ የመግቢያ ሊንክ ትክክል አይደለም ወይም ተሰርዟል። እባክዎ ከአድሚን አዲስ ሊንክ ይጠይቁ።',
+    'This login link is invalid, revoked, or was created from a different preview host. Please create a fresh link from the live published site, or sign in with your password or a 1-time transfer code.',
+    'ይህ የመግቢያ ሊንክ ልክ አይደለም፣ ተሰርዟል ወይም ከሌላ ቅድመ-እይታ አድራሻ የተፈጠረ ነው። እባክዎ ከዋናው ድረገጽ አዲስ ሊንክ ይፍጠሩ ወይም በፓስወርድ / በሌላ ስልክ መግቢያ ኮድ ይግቡ።',
   ],
   portalLinkExpired: [
     'This login link has expired. Please ask Admin for a fresh link.',
@@ -1500,6 +1500,50 @@ const DICT: Record<string, [string, string]> = {
     'Use your personal Admin Recovery Code (set in Admin Security) or server ADMIN_RECOVERY_KEY.',
     'በአድሚን ሴኩሪቲ ውስጥ ያዘጋጁትን የግል መልሶ ማግኛ ኮድ ወይም የሰርቨሩን ADMIN_RECOVERY_KEY ያስገቡ።',
   ],
+  inAppBrowserWarningTitle: [
+    'Opened inside WhatsApp / Telegram / Social app',
+    'ሊንኩ በዋትሳፕ / ቴሌግራም ውስጣዊ መክፈቻ ተከፍቷል',
+  ],
+  inAppBrowserWarningBody: [
+    'Google Sign-in is blocked inside chat app browsers. Tap ⋮ (menu) → "Open in Chrome / Safari", or sign in directly below using your password or a 1-time transfer code.',
+    'የGoogle መግቢያ በዋትሳፕ/ቴሌግራም ውስጥ አይሰራም። Google ለመጠቀም ከላይ ⋮ በመጫን "Open in Chrome / Safari" ይክፈቱ፤ ወይም ከታች በፓስወርድ ወይም በአንድ ጊዜ መግቢያ ኮድ ይግቡ።',
+  ],
+  transferCodeLoginToggle: [
+    'Log in from another phone with 1-time code',
+    'በሌላ ስልክ በአንድ ጊዜ መግቢያ ኮድ ይግቡ',
+  ],
+  transferCodeLoginHint: [
+    'On your signed-in device, open Admin Password & Recovery and create a 15-minute code, then enter it here.',
+    'አድሚን በገባበት ስልክ ላይ "የአድሚን ፓስወርድ እና መልሶ ማግኛ" ውስጥ የ15 ደቂቃ ኮድ ፈጥረው እዚህ ያስገቡ።',
+  ],
+  transferCodePlaceholder: ['e.g. K7P9-M3X2', 'ለምሳሌ፦ K7P9-M3X2'],
+  transferCodeSubmitBtn: ['Enter portal', 'ግባ'],
+  transferCodeInvalidError: [
+    'Invalid or already used transfer code. Please generate a fresh 15-minute code on your signed-in Admin device.',
+    'የመግቢያ ኮዱ ልክ አይደለም ወይም ቀድሞ ጥቅም ላይ ውሏል። እባክዎ አድሚን በገባበት ስልክ አዲስ ኮድ ይፍጠሩ።',
+  ],
+  transferCodeExpiredError: [
+    'This 15-minute transfer code has expired. Please generate a new one from Admin Password & Recovery.',
+    'የዚህ የ15 ደቂቃ መግቢያ ኮድ ጊዜ አልፎበታል። እባክዎ አዲስ ኮድ ይፍጠሩ።',
+  ],
+  otherPhoneTransferTitle: [
+    'Log In On Another Phone (15-Min Code)',
+    'በሌላ ስልክ መግቢያ (የ15 ደቂቃ አጭር ኮድ)',
+  ],
+  otherPhoneTransferSub: [
+    'Moving to another phone or Google Sign-in is blocked there? Generate a single-use code valid for 15 minutes and enter it on the Admin login page on the second phone.',
+    'ወደ ሌላ ስልክ ለመግባት ወይም Google ካልሰራ፦ ለ15 ደቂቃ የሚሰራ የአንድ ጊዜ ኮድ እዚህ ፈጥረው በሌላው ስልክ የአድሚን መግቢያ ላይ "በአንድ ጊዜ መግቢያ ኮድ ይግቡ" የሚለውን ተጭነው ያስገቡ።',
+  ],
+  otherPhoneTransferReady: [
+    'Single-use code ready (expires in ~{mins} min):',
+    'የአንድ ጊዜ መግቢያ ኮዱ ዝግጁ ነው (በ~{mins} ደቂቃ ውስጥ ጊዜው ያልፋል)፦',
+  ],
+  generateTransferCodeBtn: ['Generate 15-min login code', 'የ15 ደቂቃ መግቢያ ኮድ ፍጠር'],
+  transferCodeActiveBadge: ['Active code ready', 'ንቁ ኮድ አለ'],
+  previewLinkOriginNote: [
+    'You are currently on the development preview host. Links sent to another phone work reliably once opened from your live published website (or use the 15-min login code above on the same host).',
+    'አሁን ያሉት በሙከራ (Preview) አድራሻ ላይ ነው። በሌላ ስልክ የሚላኩ ሊንኮች በትክክል እንዲሰሩ ከዋናው የታተመ ድረገጽ ላይ ይፍጠሩ (ወይም ከላይ ያለውን የ15 ደቂቃ ኮድ ይጠቀሙ)።',
+  ],
 };
 
 const AR_DICT: Record<string, string> = {
@@ -1816,6 +1860,26 @@ const AR_DICT: Record<string, string> = {
   activeLinksCount: '{n} روابط مباشرة محفوظة',
   hiddenEmailLabel: 'مخفي (البريد المعتمد للمدير)',
   recoveryKeyUsePrompt: 'استخدم رمز الاستعادة الشخصي أو ADMIN_RECOVERY_KEY.',
+  portalLinkInvalid:
+    'رابط الدخول هذا غير صالح أو تم إلغاؤه أو أُنشئ من نطاق معاينة مختلف. أنشئ رابطاً جديداً من الموقع المنشور أو استخدم كلمة المرور أو رمز النقل المؤقت.',
+  inAppBrowserWarningTitle: 'تم فتح الرابط داخل متصفح تطبيق الدردشة',
+  inAppBrowserWarningBody:
+    'يمنع متصفح واتساب/تيليجرام تسجيل الدخول عبر Google. افتح الصفحة في Chrome أو Safari أو سجّل الدخول بكلمة المرور أو برمز النقل لمرة واحدة أدناه.',
+  transferCodeLoginToggle: 'الدخول من هاتف آخر برمز لمرة واحدة',
+  transferCodeLoginHint:
+    'من جهازك المسجل، افتح أمان المدير وأنشئ رمزاً صالحاً لـ 15 دقيقة ثم أدخله هنا.',
+  transferCodePlaceholder: 'مثال: K7P9-M3X2',
+  transferCodeSubmitBtn: 'دخول',
+  transferCodeInvalidError: 'رمز النقل غير صحيح أو تم استخدامه مسبقاً.',
+  transferCodeExpiredError: 'انتهت صلاحية رمز الـ 15 دقيقة. يرجى إنشاء رمز جديد.',
+  otherPhoneTransferTitle: 'الدخول من هاتف آخر (رمز 15 دقيقة)',
+  otherPhoneTransferSub:
+    'للدخول الفوري من هاتف آخر دون Google، أنشئ رمزاً يُستخدم لمرة واحدة وأدخله في صفحة دخول المدير بالهاتف الثاني.',
+  otherPhoneTransferReady: 'رمز الدخول لمرة واحدة جاهز (ينتهي خلال ~{mins} دقيقة):',
+  generateTransferCodeBtn: 'إنشاء رمز دخول لمدة 15 دقيقة',
+  transferCodeActiveBadge: 'رمز نشط',
+  previewLinkOriginNote:
+    'أنت الآن على نطاق المعاينة؛ تعمل الروابط المشتركة على هواتف أخرى بموثوقية كاملة عند إنشائها من الموقع المنشور.',
 };
 
 export const ROLE_LABELS: Record<Role, [string, string]> = {

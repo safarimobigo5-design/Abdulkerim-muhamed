@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Eye, EyeOff, KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch, ROLE_ICONS, Select } from '../components/ui.tsx';
 import { ApiError, apiFetch, getClientLocalClock, setStoredToken, useToast } from '../lib/api.tsx';
 import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
-import { EFFECTIVE_FIREBASE_PROJECT_ID, GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
+import {
+  EFFECTIVE_FIREBASE_PROJECT_ID,
+  consumeGoogleRedirectPending,
+  isEmbeddedInAppBrowser,
+  peekGoogleRedirectPending,
+} from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
@@ -24,16 +29,20 @@ export function LoginPage() {
   const toast = useToast();
   const {
     firebaseUser,
+    googleRedirectError,
+    clearGoogleRedirectError,
     connectGoogle,
     ensureUserDocs,
     syncMeetingAssignmentToCloud,
   } = useFirebase();
 
-  const linkToken = searchParams.get('token');
+  const linkToken = (searchParams.get('token') ?? '').trim() || null;
   const [email, setEmail] = useState('');
   const [showManualAdminEmail, setShowManualAdminEmail] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showTransferLogin, setShowTransferLogin] = useState(false);
+  const [transferCode, setTransferCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [linkBusy, setLinkBusy] = useState(Boolean(isValidRole(role) && linkToken));
   const [linkError, setLinkError] = useState<string | null>(null);
@@ -45,6 +54,7 @@ export function LoginPage() {
   const [demoAccounts, setDemoAccounts] = useState<Partial<Record<Role, { email: string; full_name: string }>>>({});
   const attemptedLinkRef = useRef<string | null>(null);
   const redirectCompletedRef = useRef(false);
+  const inAppBrowser = typeof window !== 'undefined' && isEmbeddedInAppBrowser();
   const uiActionsRef = useRef({ navigate, setSearchParams, t, toast });
   uiActionsRef.current = { navigate, setSearchParams, t, toast };
 
@@ -125,24 +135,32 @@ export function LoginPage() {
     setUnauthorizedDomain(null);
     setSuggestedRoles([]);
     setShowManualAdminEmail(false);
+    setShowTransferLogin(false);
+    setTransferCode('');
   }, [role]);
+
+  useEffect(() => {
+    if (!googleRedirectError || !isValidRole(role) || !isAdminOrOwnerRole(role)) return;
+    consumeGoogleRedirectPending();
+    clearGoogleRedirectError();
+    if (googleRedirectError.includes('auth/unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      setUnauthorizedDomain(host || null);
+      setLoginError(t('googleDomainError', { domain: host || 'this domain' }));
+    } else if (googleRedirectError.includes('auth/popup-blocked')) {
+      setLoginError(t('googlePopupBlocked'));
+    } else if (!googleRedirectError.includes('popup-closed-by-user')) {
+      setLoginError(googleRedirectError);
+    }
+  }, [googleRedirectError, role, clearGoogleRedirectError, t]);
 
   // Complete Google Sign-in automatically when returning from signInWithRedirect fallback (Admin/Owner only)
   useEffect(() => {
     if (!isValidRole(role) || !isAdminOrOwnerRole(role) || !firebaseUser || redirectCompletedRef.current) return;
-    let pendingRole: string | null = null;
-    try {
-      pendingRole = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
-    } catch {
-      pendingRole = null;
-    }
+    const pendingRole = peekGoogleRedirectPending();
     if (!pendingRole || pendingRole !== role) return;
     redirectCompletedRef.current = true;
-    try {
-      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
-    } catch {
-      // ignore
-    }
+    consumeGoogleRedirectPending();
     setBusy(true);
     completeFirebasePortalLogin(firebaseUser, role)
       .catch((err) => {
@@ -207,7 +225,7 @@ export function LoginPage() {
       .catch((err) => {
         settled = true;
         if (cancelled) return;
-        const { setSearchParams: setParams, t: curT } = uiActionsRef.current;
+        const { t: curT } = uiActionsRef.current;
         const code = err instanceof Error ? err.message : String(err);
         const isBackendDown =
           code === 'API_UNAVAILABLE' ||
@@ -219,13 +237,13 @@ export function LoginPage() {
           setLinkRetryable(true);
         } else if (code === 'LINK_EXPIRED') {
           setLinkError(role === 'student' ? curT('studentLinkExpired') : curT('portalLinkExpired'));
-          setParams({}, { replace: true });
         } else if (code === 'INACTIVE') {
           setLinkError(curT('inactive'));
-          setParams({}, { replace: true });
+        } else if (code === 'ADMIN_EMAIL_RESTRICTED') {
+          setLinkError(curT('adminEmailRestrictedError'));
         } else {
           setLinkError(role === 'student' ? curT('studentLinkInvalid') : curT('portalLinkInvalid'));
-          setParams({}, { replace: true });
+          setLinkRetryable(true);
         }
         setLinkBusy(false);
       });
@@ -270,6 +288,10 @@ export function LoginPage() {
       friendly = t('googleEmailUnverifiedError');
     } else if (code === 'Invalid or expired Google token') {
       friendly = t('googleTokenExpiredError');
+    } else if (code === 'TRANSFER_CODE_INVALID') {
+      friendly = t('transferCodeInvalidError');
+    } else if (code === 'TRANSFER_CODE_EXPIRED') {
+      friendly = t('transferCodeExpiredError');
     } else if (code === 'WRONG_ROLE') {
       friendly = t('wrongRole', { role: roleLabel(activeRole) });
     } else if (code === 'ACCOUNT_NOT_PROVISIONED') {
@@ -291,6 +313,38 @@ export function LoginPage() {
 
     setLoginError(friendly);
     toast.error(friendly);
+  }
+
+  async function handleTransferCodeLogin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isAdminOrOwnerRole(activeRole)) return;
+    setLoginError(null);
+    setUnauthorizedDomain(null);
+    setSuggestedRoles([]);
+    setBusy(true);
+    try {
+      const submittedEmail =
+        !showManualAdminEmail ? '' : email.trim();
+      const res = await apiFetch<{
+        token: string;
+        user: PublicUser;
+        role?: Role;
+      }>('/api/auth/admin-transfer-login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: submittedEmail,
+          code: transferCode.trim(),
+          role: activeRole,
+        }),
+      });
+      setStoredToken(res.token);
+      const nextRole = res.role && isValidRole(res.role) ? res.role : activeRole;
+      navigate(`/app/${nextRole}`, { replace: true });
+    } catch (err) {
+      surfaceError(err);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -477,6 +531,13 @@ export function LoginPage() {
               <p className="mt-1 text-sm text-muted-foreground">{t('loginSub')}</p>
             </div>
 
+            {isAdminOrOwnerRole(activeRole) && inAppBrowser && (
+              <div className="mb-4 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+                <p className="font-semibold">{t('inAppBrowserWarningTitle')}</p>
+                <p className="mt-1">{t('inAppBrowserWarningBody')}</p>
+              </div>
+            )}
+
             {linkError && (
               <div className="mb-4 space-y-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs font-medium text-destructive">
                 <p>{linkError}</p>
@@ -662,6 +723,45 @@ export function LoginPage() {
                       </svg>
                       {t('signInGoogle')}
                     </Button>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowTransferLogin((v) => !v);
+                          setLoginError(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-primary underline-offset-4 hover:underline"
+                      >
+                        <KeyRound className="size-3.5" />
+                        {t('transferCodeLoginToggle')}
+                      </button>
+
+                      {showTransferLogin && (
+                        <form
+                          onSubmit={handleTransferCodeLogin}
+                          className="mt-2.5 space-y-2.5 rounded-xl border border-primary/25 bg-primary/5 p-3"
+                        >
+                          <p className="text-[11px] leading-relaxed text-muted-foreground">
+                            {t('transferCodeLoginHint')}
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              type="text"
+                              autoComplete="one-time-code"
+                              placeholder={t('transferCodePlaceholder')}
+                              value={transferCode}
+                              onChange={(e) => setTransferCode(e.target.value.toUpperCase())}
+                              className="font-mono text-sm uppercase tracking-wider"
+                              required
+                            />
+                            <Button type="submit" size="sm" disabled={busy || transferCode.trim().length < 6}>
+                              {busy ? t('signingIn') : t('transferCodeSubmitBtn')}
+                            </Button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
                   </div>
                 )}
 

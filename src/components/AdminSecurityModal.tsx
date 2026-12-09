@@ -9,11 +9,12 @@ import {
   RefreshCw,
   ShieldCheck,
   ShieldOff,
+  Smartphone,
 } from 'lucide-react';
 import { Button, Field, Input, Modal } from './ui.tsx';
 import { apiFetch, setStoredToken, useToast } from '../lib/api.tsx';
 import { useI18n } from '../lib/i18n.tsx';
-import { buildPublicPortalUrl } from '../shared/publicUrl.ts';
+import { buildPublicPortalUrl, isAiStudioDevHost } from '../shared/publicUrl.ts';
 import type { Role } from '../shared/types.ts';
 
 interface AdminSecurityStatus {
@@ -22,6 +23,8 @@ interface AdminSecurityStatus {
   recoveryUpdatedAt: string | null;
   activeSessionCount: number;
   activeLinkCount: number;
+  hasActiveTransferCode?: boolean;
+  transferCodeExpiresAt?: string | null;
 }
 
 export function AdminSecurityModal({
@@ -47,8 +50,10 @@ export function AdminSecurityModal({
 
   const [customRecovery, setCustomRecovery] = useState('');
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [transferCode, setTransferCode] = useState<string | null>(null);
+  const [transferExpiresAt, setTransferExpiresAt] = useState<string | null>(null);
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'code' | 'link' | 'transfer' | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadStatus = useCallback(async () => {
@@ -63,6 +68,8 @@ export function AdminSecurityModal({
   useEffect(() => {
     if (!open) return;
     setGeneratedCode(null);
+    setTransferCode(null);
+    setTransferExpiresAt(null);
     setGeneratedLink(null);
     setNewPassword('');
     setConfirmPassword('');
@@ -167,6 +174,37 @@ export function AdminSecurityModal({
     }
   }
 
+  async function handleIssueTransferCode() {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        code: string;
+        expiresAt: string;
+        role: Role;
+      }>('/api/auth/admin-security/transfer-code', {
+        method: 'POST',
+        role,
+        body: JSON.stringify({ role }),
+      });
+      setTransferCode(res.code);
+      setTransferExpiresAt(res.expiresAt);
+      try {
+        await navigator.clipboard?.writeText(res.code);
+        setCopiedKey('transfer');
+        window.setTimeout(() => setCopiedKey((prev) => (prev === 'transfer' ? null : prev)), 2500);
+      } catch {
+        // user can copy manually below
+      }
+      toast.success(t('copied'));
+      await loadStatus();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRevokeAll() {
     setBusy(true);
     try {
@@ -179,6 +217,8 @@ export function AdminSecurityModal({
       );
       if (res?.token) setStoredToken(res.token);
       setGeneratedLink(null);
+      setTransferCode(null);
+      setTransferExpiresAt(null);
       toast.success(t('allAccessRevoked'));
       await loadStatus();
     } catch (err) {
@@ -188,7 +228,7 @@ export function AdminSecurityModal({
     }
   }
 
-  async function copyText(text: string, which: 'code' | 'link') {
+  async function copyText(text: string, which: 'code' | 'link' | 'transfer') {
     try {
       await navigator.clipboard?.writeText(text);
       setCopiedKey(which);
@@ -198,6 +238,9 @@ export function AdminSecurityModal({
       toast.error(t('error'));
     }
   }
+
+  const isPreviewOrigin =
+    typeof window !== 'undefined' && isAiStudioDevHost(window.location.origin);
 
   return (
     <Modal open={open} onClose={onClose} title={t('adminSecurityCenter')} maxWidth="max-w-xl">
@@ -336,13 +379,78 @@ export function AdminSecurityModal({
           </div>
         </div>
 
-        {/* 3. Private 1-Click Admin Bookmark Link */}
+        {/* 3. One-Time Other-Phone Login Code (15 minutes) */}
+        <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Smartphone className="size-4 text-primary" />
+              {t('otherPhoneTransferTitle')}
+            </h3>
+            {status?.hasActiveTransferCode && (
+              <span className="rounded-md bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
+                {t('transferCodeActiveBadge')}
+              </span>
+            )}
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t('otherPhoneTransferSub')}
+          </p>
+
+          {transferCode && (
+            <div className="space-y-2 rounded-lg border border-primary/35 bg-card p-3">
+              <p className="text-xs font-medium text-foreground">
+                {t('otherPhoneTransferReady', {
+                  mins: transferExpiresAt
+                    ? Math.max(1, Math.round((Date.parse(transferExpiresAt) - Date.now()) / 60000))
+                    : 15,
+                })}
+              </p>
+              <div className="flex items-center gap-2">
+                <Input
+                  readOnly
+                  value={transferCode}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="font-mono text-base font-bold tracking-widest"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => copyText(transferCode, 'transfer')}
+                >
+                  {copiedKey === 'transfer' ? <Check className="size-4" /> : <Copy className="size-4" />}
+                  {t('copy')}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={handleIssueTransferCode}
+            >
+              <Smartphone className="size-3.5" />
+              {t('generateTransferCodeBtn')}
+            </Button>
+          </div>
+        </div>
+
+        {/* 4. Private 1-Click Admin Bookmark Link */}
         <div className="space-y-3 rounded-xl border border-border p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <Link2 className="size-4 text-primary" />
             {t('adminQuickAccessTitle')}
           </h3>
           <p className="text-xs text-muted-foreground">{t('adminQuickAccessSub')}</p>
+
+          {isPreviewOrigin && (
+            <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+              {t('previewLinkOriginNote')}
+            </div>
+          )}
 
           {generatedLink && (
             <div className="flex items-center gap-2">

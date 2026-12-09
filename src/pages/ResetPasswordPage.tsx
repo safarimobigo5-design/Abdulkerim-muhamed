@@ -3,7 +3,12 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, ShieldChec
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Field, Input, LanguageSwitch } from '../components/ui.tsx';
 import { apiFetch, getStoredToken, setStoredToken, useToast } from '../lib/api.tsx';
-import { EFFECTIVE_FIREBASE_PROJECT_ID, GOOGLE_REDIRECT_PENDING_KEY } from '../lib/firebase.ts';
+import {
+  EFFECTIVE_FIREBASE_PROJECT_ID,
+  consumeGoogleRedirectPending,
+  isEmbeddedInAppBrowser,
+  peekGoogleRedirectPending,
+} from '../lib/firebase.ts';
 import { useFirebase } from '../lib/firebaseProvider.tsx';
 import { useI18n } from '../lib/i18n.tsx';
 import { usePageSeo } from '../lib/seo.ts';
@@ -15,11 +20,17 @@ export function ResetPasswordPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { firebaseUser, connectGoogle } = useFirebase();
+  const {
+    firebaseUser,
+    googleRedirectError,
+    clearGoogleRedirectError,
+    connectGoogle,
+  } = useFirebase();
 
   const rawRole = searchParams.get('role') ?? undefined;
   const returnRole: Role = isValidRole(rawRole) ? rawRole : 'admin';
   const isAdminFlow = isAdminOrOwnerRole(returnRole);
+  const inAppBrowser = typeof window !== 'undefined' && isEmbeddedInAppBrowser();
 
   usePageSeo({
     title: `${t('newPassword')} | ${t('appName')}`,
@@ -55,15 +66,26 @@ export function ResetPasswordPage() {
   }, []);
 
   useEffect(() => {
+    if (!googleRedirectError || !isAdminFlow) return;
+    consumeGoogleRedirectPending();
+    clearGoogleRedirectError();
+    if (googleRedirectError.includes('auth/unauthorized-domain')) {
+      const domain = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      setUnauthorizedDomain(domain);
+      setErrorMsg(t('googleDomainError', { domain }));
+    } else if (googleRedirectError.includes('auth/popup-blocked')) {
+      setErrorMsg(t('googlePopupBlocked'));
+    } else if (!googleRedirectError.includes('popup-closed-by-user')) {
+      setErrorMsg(googleRedirectError);
+    }
+  }, [googleRedirectError, isAdminFlow, clearGoogleRedirectError, t]);
+
+  useEffect(() => {
     if (!isAdminFlow) return;
-    try {
-      const pending = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
-      if (pending === returnRole && firebaseUser?.emailVerified) {
-        window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
-        setVerifyMethod('google');
-      }
-    } catch {
-      // ignore storage access issues
+    const pending = peekGoogleRedirectPending();
+    if (pending === returnRole && firebaseUser?.emailVerified) {
+      consumeGoogleRedirectPending();
+      setVerifyMethod('google');
     }
   }, [firebaseUser, returnRole, isAdminFlow]);
 
@@ -260,6 +282,13 @@ export function ResetPasswordPage() {
               ? t('resetVerifyHint')
               : t('nonAdminResetNotice')}
           </p>
+
+          {!hasSession && isAdminFlow && inAppBrowser && (
+            <div className="mb-4 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+              <p className="font-semibold">{t('inAppBrowserWarningTitle')}</p>
+              <p className="mt-1">{t('inAppBrowserWarningBody')}</p>
+            </div>
+          )}
 
           {!hasSession && isAdminFlow && (
             <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1">

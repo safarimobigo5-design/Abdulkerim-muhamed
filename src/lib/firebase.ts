@@ -123,12 +123,83 @@ export async function verifyFirestoreConnection(): Promise<boolean> {
 }
 
 export const GOOGLE_REDIRECT_PENDING_KEY = 'alfewz_google_redirect_role';
+const GOOGLE_REDIRECT_BACKUP_KEY = 'alfewz_google_redirect_role_ls';
+const GOOGLE_REDIRECT_TTL_MS = 10 * 60 * 1000;
+
+export function isEmbeddedInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /WhatsApp|Telegram|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|Twitter|;\s*wv\)/i.test(ua);
+}
+
+export function setGoogleRedirectPending(role: string): void {
+  try {
+    window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, role);
+  } catch {
+    // ignore storage restriction
+  }
+  try {
+    window.localStorage.setItem(
+      GOOGLE_REDIRECT_BACKUP_KEY,
+      JSON.stringify({ role, ts: Date.now() })
+    );
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function peekGoogleRedirectPending(): string | null {
+  try {
+    const sessVal = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
+    if (sessVal) return sessVal;
+  } catch {
+    // ignore storage restriction
+  }
+  try {
+    const raw = window.localStorage.getItem(GOOGLE_REDIRECT_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { role?: unknown; ts?: unknown };
+    if (
+      typeof parsed.role === 'string' &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts <= GOOGLE_REDIRECT_TTL_MS
+    ) {
+      return parsed.role;
+    }
+    window.localStorage.removeItem(GOOGLE_REDIRECT_BACKUP_KEY);
+  } catch {
+    // ignore storage restriction
+  }
+  return null;
+}
+
+export function clearGoogleRedirectPending(): void {
+  try {
+    window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+  } catch {
+    // ignore storage restriction
+  }
+  try {
+    window.localStorage.removeItem(GOOGLE_REDIRECT_BACKUP_KEY);
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function consumeGoogleRedirectPending(): string | null {
+  const pending = peekGoogleRedirectPending();
+  if (pending) {
+    clearGoogleRedirectPending();
+  }
+  return pending;
+}
 
 export async function signInWithGoogle(redirectRole?: string): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
     const cred = await signInWithPopup(auth, provider);
+    clearGoogleRedirectPending();
     return cred.user;
   } catch (err) {
     const code =
@@ -142,16 +213,17 @@ export async function signInWithGoogle(redirectRole?: string): Promise<User> {
         return true;
       }
     })();
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
     if (
       redirectRole &&
       !inIframe &&
-      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        (isMobile && code === 'auth/cancelled-popup-request'))
     ) {
-      try {
-        window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, redirectRole);
-      } catch {
-        // ignore storage restriction
-      }
+      setGoogleRedirectPending(redirectRole);
       await signInWithRedirect(auth, provider);
       throw new Error('REDIRECTING_GOOGLE');
     }
@@ -159,15 +231,30 @@ export async function signInWithGoogle(redirectRole?: string): Promise<User> {
   }
 }
 
-export async function consumeGoogleRedirectResult(): Promise<User | null> {
+export async function consumeGoogleRedirectResultDetailed(): Promise<{
+  user: User | null;
+  error: string | null;
+}> {
   try {
     const cred = await getRedirectResult(auth);
-    return cred?.user ?? null;
-  } catch {
-    return null;
+    return { user: cred?.user ?? null, error: null };
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    const msg = err instanceof Error ? err.message : String(err);
+    return { user: null, error: code ? `${code}${msg ? `: ${msg}` : ''}` : msg };
   }
 }
 
+export async function consumeGoogleRedirectResult(): Promise<User | null> {
+  const res = await consumeGoogleRedirectResultDetailed();
+  return res.user;
+}
+
 export async function signOutFirebase(): Promise<void> {
+  clearGoogleRedirectPending();
   await signOut(auth);
 }
+

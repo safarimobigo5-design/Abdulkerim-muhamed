@@ -92,6 +92,10 @@ export interface DatabaseState {
   adminSecurity?: {
     recoveryKeyHash?: string | null;
     updatedAt?: string | null;
+    transferCodeHash?: string | null;
+    transferCodeExpiresAt?: string | null;
+    transferCodeRole?: Role | null;
+    transferCodeAttempts?: number;
   };
   quranBookmarks: Record<string, QuranBookmark>;
   quranStudySchedules: QuranStudentSchedule[];

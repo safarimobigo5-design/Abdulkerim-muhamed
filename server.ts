@@ -30,11 +30,14 @@ import { QURAN_RECITERS, getQuranMeta, getQuranPage } from './server/quranServic
 import {
   EXCLUSIVE_ADMIN_EMAIL,
   generateAdminRecoveryCode,
+  generateAdminTransferCode,
   hasAnyRecoveryKey,
   hashRecoveryKey,
   isExclusiveAdminEmail,
   isRecoveryKeyConfigured,
+  normalizeTransferCode,
   verifyAnyAdminRecoveryKey,
+  verifyRecoveryKeyHash,
 } from './server/adminConfig.ts';
 import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
 import { SAFINAT_CHAPTERS } from './src/data/safinatChapters.ts';
@@ -275,6 +278,59 @@ function revokeStudentLinksAndSessions(
   revokeUserLinksAndSessions(db, opts);
 }
 
+function verifyPortableLoginLinkToken(rawToken: string): {
+  jti: string;
+  uid: string;
+  sid: string | null;
+  role: Role;
+  iat: number;
+  exp: number;
+} | null {
+  if (!rawToken.startsWith('pl1.')) return null;
+  const parts = rawToken.split('.');
+  if (parts.length !== 3) return null;
+  const [, b64, sig] = parts;
+  if (!b64 || !sig) return null;
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SIGNING_SECRET)
+      .update(`pl1:${b64}`)
+      .digest('base64url');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    const actualBuf = Buffer.from(sig, 'utf8');
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      return null;
+    }
+    const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as {
+      jti?: string;
+      uid?: string;
+      sid?: string | null;
+      role?: string;
+      iat?: number;
+      exp?: number;
+    };
+    if (
+      !payload.jti ||
+      !payload.uid ||
+      !isValidRole(payload.role) ||
+      typeof payload.iat !== 'number' ||
+      typeof payload.exp !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      jti: payload.jti,
+      uid: payload.uid,
+      sid: payload.sid ?? null,
+      role: payload.role,
+      iat: payload.iat,
+      exp: payload.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function issuePortalLoginLinkRecord(
   db: ReturnType<typeof loadDb>,
   opts: { studentId: string | null; userId: string; targetRole: Role; createdBy: string }
@@ -288,11 +344,26 @@ function issuePortalLoginLinkRecord(
       activeForUser[i].revoked = true;
     }
   }
-  const rawToken = crypto.randomBytes(32).toString('base64url');
+  const linkId = makeId('slink');
   const now = Date.now();
-  const expiresAt = new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAtMs = now + 30 * 24 * 60 * 60 * 1000;
+  const expiresAt = new Date(expiresAtMs).toISOString();
+  const payloadObj = {
+    jti: linkId,
+    uid: opts.userId,
+    sid: opts.studentId,
+    role: opts.targetRole,
+    iat: now,
+    exp: expiresAtMs,
+  };
+  const b64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(`pl1:${b64}`)
+    .digest('base64url');
+  const rawToken = `pl1.${b64}.${sig}`;
   const record: StudentLoginLinkRecord = {
-    id: makeId('slink'),
+    id: linkId,
     token_hash: hashStudentLinkToken(rawToken),
     student_id: opts.studentId,
     user_id: opts.userId,
@@ -1884,14 +1955,14 @@ async function startServer() {
       localDate?: string;
     };
     const cleanToken = typeof rawToken === 'string' ? rawToken.trim() : '';
-    if (cleanToken.length < 32 || cleanToken.length > 128) {
+    if (cleanToken.length < 32 || cleanToken.length > 512) {
       res.status(400).json({ error: 'LINK_INVALID' });
       return;
     }
     const candidateBuf = Buffer.from(hashStudentLinkToken(cleanToken), 'hex');
     const db = loadDb();
-    const matched = db.studentLoginLinks.find((entry) => {
-      if (entry.revoked || !entry.token_hash) return false;
+    const anyStoredMatch = db.studentLoginLinks.find((entry) => {
+      if (!entry.token_hash) return false;
       try {
         const storedBuf = Buffer.from(entry.token_hash, 'hex');
         if (storedBuf.length !== candidateBuf.length) return false;
@@ -1900,15 +1971,28 @@ async function startServer() {
         return false;
       }
     });
-    if (!matched) {
+    if (anyStoredMatch && anyStoredMatch.revoked) {
       res.status(401).json({ error: 'LINK_INVALID' });
       return;
     }
-    if (Date.parse(matched.expires_at) <= Date.now()) {
+    const matched = anyStoredMatch && !anyStoredMatch.revoked ? anyStoredMatch : null;
+    const portable = !matched ? verifyPortableLoginLinkToken(cleanToken) : null;
+
+    if (!matched && !portable) {
+      res.status(401).json({ error: 'LINK_INVALID' });
+      return;
+    }
+    if (matched && Date.parse(matched.expires_at) <= Date.now()) {
       res.status(401).json({ error: 'LINK_EXPIRED' });
       return;
     }
-    const account = db.accounts.find((a) => a.id === matched.user_id);
+    if (portable && portable.exp <= Date.now()) {
+      res.status(401).json({ error: 'LINK_EXPIRED' });
+      return;
+    }
+
+    const targetUserId = matched ? matched.user_id : portable!.uid;
+    const account = db.accounts.find((a) => a.id === targetUserId);
     if (!account) {
       res.status(401).json({ error: 'LINK_INVALID' });
       return;
@@ -1917,10 +2001,16 @@ async function startServer() {
       res.status(403).json({ error: 'INACTIVE' });
       return;
     }
+    const issuedAtMs = matched ? Date.parse(matched.created_at) : portable!.iat;
+    if (account.sessions_revoked_before && issuedAtMs < account.sessions_revoked_before) {
+      res.status(401).json({ error: 'LINK_INVALID' });
+      return;
+    }
 
+    const preferredRole = matched ? matched.target_role : portable!.role;
     const resolvedRole: Role =
-      matched.target_role && isValidRole(matched.target_role) && account.roles.includes(matched.target_role)
-        ? matched.target_role
+      preferredRole && isValidRole(preferredRole) && account.roles.includes(preferredRole)
+        ? preferredRole
         : requestedRole && isValidRole(requestedRole) && account.roles.includes(requestedRole)
         ? requestedRole
         : account.roles.find((r) => r !== 'student') ?? account.roles[0];
@@ -1940,7 +2030,7 @@ async function startServer() {
 
     let assignedMeeting: StudentMeetingAssignment | null = null;
     if (resolvedRole === 'student') {
-      const linkedStudentId = matched.student_id || account.student_id || null;
+      const linkedStudentId = (matched ? matched.student_id : portable!.sid) || account.student_id || null;
       if (linkedStudentId) {
         const st = db.students.find((s) => s.id === linkedStudentId);
         if (st && (st.status === 'left' || st.status === 'cancelled')) {
@@ -1953,8 +2043,10 @@ async function startServer() {
 
     const sessionToken = registerSession(db, account, resolvedRole);
     activateLiveStreamForManager(db, account, resolvedRole);
-    matched.use_count += 1;
-    matched.last_used_at = new Date().toISOString();
+    if (matched) {
+      matched.use_count += 1;
+      matched.last_used_at = new Date().toISOString();
+    }
     saveDb();
     res.json({
       token: sessionToken,
@@ -2239,6 +2331,12 @@ async function startServer() {
 
     acc.password = hashPassword(newPassword);
     acc.sessions_revoked_before = Date.now();
+    if (isExclusiveAdminEmail(acc.email) && db.adminSecurity) {
+      db.adminSecurity.transferCodeHash = null;
+      db.adminSecurity.transferCodeExpiresAt = null;
+      db.adminSecurity.transferCodeRole = null;
+      db.adminSecurity.transferCodeAttempts = 0;
+    }
     for (const [tok, sess] of Object.entries(db.sessions)) {
       if (sess.userId === acc.id) {
         delete db.sessions[tok];
@@ -2266,12 +2364,18 @@ async function startServer() {
     const activeLinkCount = db.studentLoginLinks.filter(
       (l) => l.user_id === user.id && !l.revoked && Date.parse(l.expires_at) > now
     ).length;
+    const transferExp = db.adminSecurity?.transferCodeExpiresAt ?? null;
+    const hasActiveTransferCode = Boolean(
+      db.adminSecurity?.transferCodeHash && transferExp && Date.parse(transferExp) > now
+    );
     res.json({
       hasPersonalRecoveryKey: Boolean(db.adminSecurity?.recoveryKeyHash),
       hasEnvRecoveryKey: isRecoveryKeyConfigured(),
       recoveryUpdatedAt: db.adminSecurity?.updatedAt ?? null,
       activeSessionCount,
       activeLinkCount,
+      hasActiveTransferCode,
+      transferCodeExpiresAt: hasActiveTransferCode ? transferExp : null,
     });
   });
 
@@ -2298,6 +2402,12 @@ async function startServer() {
     }
     acc.password = hashPassword(newPassword);
     acc.sessions_revoked_before = Date.now();
+    if (revokeOtherSessions !== false && db.adminSecurity) {
+      db.adminSecurity.transferCodeHash = null;
+      db.adminSecurity.transferCodeExpiresAt = null;
+      db.adminSecurity.transferCodeRole = null;
+      db.adminSecurity.transferCodeAttempts = 0;
+    }
     const currentTok = getToken(req);
     for (const [tok, sess] of Object.entries(db.sessions)) {
       if (sess.userId === acc.id && (revokeOtherSessions !== false || tok === currentTok)) {
@@ -2330,6 +2440,7 @@ async function startServer() {
     const db = loadDb();
     const updatedAt = new Date().toISOString();
     db.adminSecurity = {
+      ...(db.adminSecurity ?? {}),
       recoveryKeyHash: hashRecoveryKey(plainCode),
       updatedAt,
     };
@@ -2342,6 +2453,123 @@ async function startServer() {
     });
   });
 
+  app.post('/api/auth/admin-security/transfer-code', requireAuth, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const role = req.activeRole!;
+    if (!isAdminOrOwnerRole(role) || !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const reqRoleRaw = (req.body as { role?: string } | undefined)?.role;
+    const targetRole: Role =
+      reqRoleRaw && isValidRole(reqRoleRaw) && isAdminOrOwnerRole(reqRoleRaw) && user.roles.includes(reqRoleRaw)
+        ? reqRoleRaw
+        : role;
+    const code = generateAdminTransferCode();
+    const norm = normalizeTransferCode(code);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const db = loadDb();
+    db.adminSecurity = {
+      ...(db.adminSecurity ?? {}),
+      transferCodeHash: hashRecoveryKey(norm),
+      transferCodeExpiresAt: expiresAt,
+      transferCodeRole: targetRole,
+      transferCodeAttempts: 0,
+    };
+    saveDb();
+    res.json({
+      ok: true,
+      code,
+      expiresAt,
+      role: targetRole,
+    });
+  });
+
+  app.post('/api/auth/admin-transfer-login', (req, res) => {
+    const ipKey = `xfer:${(req.ip || req.socket?.remoteAddress || 'unknown').toString()}`;
+    if (!checkStudentLinkRateLimit(ipKey)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+      return;
+    }
+    const { email, code, role } = req.body as {
+      email?: string;
+      code?: string;
+      role?: string;
+    };
+    const requestedRole: Role = isValidRole(role) ? role : 'admin';
+    if (!isAdminOrOwnerRole(requestedRole)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const typedEmail = (email ?? '').trim().toLowerCase();
+    if (typedEmail && !isExclusiveAdminEmail(typedEmail)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const normCode = normalizeTransferCode(code);
+    if (normCode.length < 6) {
+      res.status(400).json({ error: 'TRANSFER_CODE_INVALID' });
+      return;
+    }
+    const db = loadDb();
+    const sec = db.adminSecurity;
+    if (!sec?.transferCodeHash || !sec.transferCodeExpiresAt) {
+      res.status(401).json({ error: 'TRANSFER_CODE_INVALID' });
+      return;
+    }
+    if (Date.parse(sec.transferCodeExpiresAt) <= Date.now()) {
+      sec.transferCodeHash = null;
+      sec.transferCodeExpiresAt = null;
+      sec.transferCodeRole = null;
+      sec.transferCodeAttempts = 0;
+      saveDb();
+      res.status(401).json({ error: 'TRANSFER_CODE_EXPIRED' });
+      return;
+    }
+    if (!verifyRecoveryKeyHash(normCode, sec.transferCodeHash)) {
+      const attempts = (sec.transferCodeAttempts ?? 0) + 1;
+      sec.transferCodeAttempts = attempts;
+      if (attempts >= 5) {
+        sec.transferCodeHash = null;
+        sec.transferCodeExpiresAt = null;
+        sec.transferCodeRole = null;
+        sec.transferCodeAttempts = 0;
+      }
+      saveDb();
+      res.status(401).json({ error: 'TRANSFER_CODE_INVALID' });
+      return;
+    }
+    const account = db.accounts.find((a) => isExclusiveAdminEmail(a.email));
+    if (!account) {
+      res.status(404).json({ error: 'Account not found' });
+      return;
+    }
+    if (!account.is_active) {
+      res.status(403).json({ error: 'INACTIVE' });
+      return;
+    }
+    const resolvedRole: Role = account.roles.includes(requestedRole)
+      ? requestedRole
+      : sec.transferCodeRole && account.roles.includes(sec.transferCodeRole)
+      ? sec.transferCodeRole
+      : 'admin';
+
+    sec.transferCodeHash = null;
+    sec.transferCodeExpiresAt = null;
+    sec.transferCodeRole = null;
+    sec.transferCodeAttempts = 0;
+    studentLinkAttempts.delete(ipKey);
+
+    const token = registerSession(db, account, resolvedRole);
+    activateLiveStreamForManager(db, account, resolvedRole);
+    saveDb();
+    res.json({
+      token,
+      user: sanitizeAccount(account, { maskExclusiveEmail: true }),
+      role: resolvedRole,
+    });
+  });
+
   app.post('/api/auth/admin-security/revoke-all', requireAuth, (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const role = req.activeRole!;
@@ -2351,6 +2579,12 @@ async function startServer() {
     }
     const db = loadDb();
     revokeUserLinksAndSessions(db, { userId: user.id, allRoles: true });
+    if (db.adminSecurity) {
+      db.adminSecurity.transferCodeHash = null;
+      db.adminSecurity.transferCodeExpiresAt = null;
+      db.adminSecurity.transferCodeRole = null;
+      db.adminSecurity.transferCodeAttempts = 0;
+    }
     const acc = db.accounts.find((a) => a.id === user.id);
     if (acc) {
       acc.sessions_revoked_before = Date.now();

@@ -67,3 +67,17 @@ export function generateAdminRecoveryCode(): string {
   }
   return `ALF-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
 }
+
+export function normalizeTransferCode(raw?: string | null): string {
+  return (raw ?? '').trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
+export function generateAdminTransferCode(): string {
+  const bytes = crypto.randomBytes(8);
+  let raw = '';
+  for (let i = 0; i < bytes.length; i++) {
+    raw += RECOVERY_CODE_ALPHABET[bytes[i] % RECOVERY_CODE_ALPHABET.length];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
