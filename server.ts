@@ -7544,11 +7544,20 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const rawStatus = (err as Error & { status?: number }).status ?? 500;
+      const status = rawStatus === 502 || rawStatus === 503 || rawStatus === 504 ? 429 : rawStatus === 403 ? 500 : rawStatus;
       const code = msg === 'AI_CREDITS' ? 'AI_CREDITS' : msg === 'AI_BUSY' ? 'AI_BUSY' : 'AI_ERROR';
       res.status(status).json({ error: msg, code });
     }
   });
+
+  function safeAiHttpStatus(rawStatus?: number): number {
+    const s = typeof rawStatus === 'number' ? rawStatus : 500;
+    // Upstream Nginx rewrites 502/503/504 -> 200 /warmup.html and 403 -> /forbidden.html
+    if (s === 502 || s === 503 || s === 504) return 429;
+    if (s === 403) return 500;
+    return s;
+  }
 
   // ---------------------------------------------------------------------------
   // Quran for All (ቁርአን ለሁሉም): Mushaf Pages, 10 Qaris, Bookmarks, Recitation Check & 3x Daily Study Voice Caller
@@ -7736,7 +7745,7 @@ async function startServer() {
       res.json(audio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });
@@ -7770,7 +7779,7 @@ async function startServer() {
       res.send(buf);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });
@@ -7797,7 +7806,7 @@ async function startServer() {
       res.json(audio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });
@@ -7856,7 +7865,7 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });
@@ -7907,7 +7916,7 @@ async function startServer() {
       res.send(buf);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });
@@ -7941,7 +7950,7 @@ async function startServer() {
       res.json(audio);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });
@@ -7994,7 +8003,7 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const status = (err as Error & { status?: number }).status ?? 500;
+      const status = safeAiHttpStatus((err as Error & { status?: number }).status);
       res.status(status).json({ error: msg });
     }
   });

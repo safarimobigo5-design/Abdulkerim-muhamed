@@ -135,50 +135,95 @@ function cleanNooraniyaWavBase64(
     };
   }
 
-  const leadPad = Math.round(sampleRate * 0.018);
+  const leadPad = Math.round(sampleRate * 0.015);
   const tailPad = Math.round(sampleRate * 0.045);
   const sliceStart = Math.max(0, firstActive - leadPad);
   const sliceEnd = Math.min(totalSamples - 1, lastActive + tailPad);
 
-  const maxGapSamples = Math.round(sampleRate * ((opts.maxGapMs ?? 150) / 1000));
+  // Frame-based RMS gap clamping (10ms frames) prevents harsh mid-waveform sample clicks
+  const frameLen = Math.max(64, Math.round(sampleRate * 0.01));
+  const maxGapSamples = Math.round(sampleRate * ((opts.maxGapMs ?? 190) / 1000));
   const keepGapSamples = Math.round(sampleRate * ((opts.keepGapMs ?? 110) / 1000));
-  const silenceFloor = 175;
+  const maxSilentFrames = Math.max(12, Math.floor(maxGapSamples / frameLen));
+  const keepSilentFrames = Math.max(5, Math.floor(keepGapSamples / frameLen));
 
-  const outList: number[] = [];
-  let silentRun = 0;
-  for (let i = sliceStart; i <= sliceEnd; i += 1) {
-    const s = samples[i];
-    if (Math.abs(s) < silenceFloor) {
-      silentRun += 1;
-      if (silentRun <= keepGapSamples) {
-        outList.push(s);
-      }
+  const sliceLen = sliceEnd - sliceStart + 1;
+  const totalFrames = Math.ceil(sliceLen / frameLen);
+  const frameSilent: boolean[] = new Array(totalFrames).fill(false);
+  for (let f = 0; f < totalFrames; f += 1) {
+    const fStart = sliceStart + f * frameLen;
+    const fEnd = Math.min(sliceEnd + 1, fStart + frameLen);
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = fStart; i < fEnd; i += 1) {
+      const a = Math.abs(samples[i]);
+      if (a > peak) peak = a;
+      sumSq += a * a;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, fEnd - fStart));
+    frameSilent[f] = rms < 135 && peak < 290;
+  }
+
+  const outChunks: Int16Array[] = [];
+  const xfadeLen = Math.min(Math.round(sampleRate * 0.008), Math.floor(frameLen * 0.8));
+  let fIdx = 0;
+  while (fIdx < totalFrames) {
+    if (!frameSilent[fIdx]) {
+      const startFrame = fIdx;
+      while (fIdx < totalFrames && !frameSilent[fIdx]) fIdx += 1;
+      const sOff = sliceStart + startFrame * frameLen;
+      const eOff = Math.min(sliceEnd + 1, sliceStart + fIdx * frameLen);
+      outChunks.push(samples.slice(sOff, eOff));
+      continue;
+    }
+
+    const silentStart = fIdx;
+    while (fIdx < totalFrames && frameSilent[fIdx]) fIdx += 1;
+    const silentCount = fIdx - silentStart;
+    if (silentCount <= maxSilentFrames || silentStart === 0 || fIdx >= totalFrames) {
+      const sOff = sliceStart + silentStart * frameLen;
+      const eOff = Math.min(sliceEnd + 1, sliceStart + fIdx * frameLen);
+      outChunks.push(samples.slice(sOff, eOff));
     } else {
-      if (silentRun > maxGapSamples && outList.length > 0) {
-        // Already clamped excess internal silence cleanly
-      } else if (silentRun > keepGapSamples && silentRun <= maxGapSamples) {
-        // Restore short natural pauses up to maxGapSamples
-        const restoreCount = silentRun - keepGapSamples;
-        const backStart = i - restoreCount;
-        for (let r = backStart; r < i; r += 1) {
-          outList.push(samples[r]);
-        }
+      const headKeep = Math.max(1, Math.floor(keepSilentFrames / 2));
+      const tailKeep = Math.max(1, keepSilentFrames - headKeep);
+      const headStart = sliceStart + silentStart * frameLen;
+      const headEnd = Math.min(sliceEnd + 1, headStart + headKeep * frameLen);
+      const headSeg = samples.slice(headStart, headEnd);
+      for (let k = 0; k < Math.min(xfadeLen, headSeg.length); k += 1) {
+        const w = 1 - k / Math.max(1, Math.min(xfadeLen, headSeg.length));
+        const idx = headSeg.length - Math.min(xfadeLen, headSeg.length) + k;
+        headSeg[idx] = Math.round(headSeg[idx] * w);
       }
-      silentRun = 0;
-      outList.push(s);
+      outChunks.push(headSeg);
+
+      const tailEnd = Math.min(sliceEnd + 1, sliceStart + fIdx * frameLen);
+      const tailStart = Math.max(headEnd, tailEnd - tailKeep * frameLen);
+      const tailSeg = samples.slice(tailStart, tailEnd);
+      for (let k = 0; k < Math.min(xfadeLen, tailSeg.length); k += 1) {
+        const w = k / Math.max(1, Math.min(xfadeLen, tailSeg.length));
+        tailSeg[k] = Math.round(tailSeg[k] * w);
+      }
+      outChunks.push(tailSeg);
     }
   }
 
-  const trimmed = new Int16Array(outList.length);
-  for (let i = 0; i < outList.length; i += 1) {
-    trimmed[i] = outList[i];
+  const totalOutLen = outChunks.reduce((acc, c) => acc + c.length, 0);
+  const trimmed = new Int16Array(totalOutLen);
+  let writePos = 0;
+  for (const chunk of outChunks) {
+    trimmed.set(chunk, writePos);
+    writePos += chunk.length;
   }
-  const fadeSamples = Math.min(Math.round(sampleRate * 0.004), Math.floor(trimmed.length / 4));
-  for (let i = 0; i < fadeSamples; i += 1) {
-    const factor = i / Math.max(1, fadeSamples);
-    trimmed[i] = Math.round(trimmed[i] * factor);
+
+  const fadeInSamples = Math.min(Math.round(sampleRate * 0.006), Math.floor(trimmed.length / 4));
+  const fadeOutSamples = Math.min(Math.round(sampleRate * 0.012), Math.floor(trimmed.length / 4));
+  for (let i = 0; i < fadeInSamples; i += 1) {
+    trimmed[i] = Math.round(trimmed[i] * (i / Math.max(1, fadeInSamples)));
+  }
+  for (let i = 0; i < fadeOutSamples; i += 1) {
     const tailIdx = trimmed.length - 1 - i;
-    trimmed[tailIdx] = Math.round(trimmed[tailIdx] * factor);
+    trimmed[tailIdx] = Math.round(trimmed[tailIdx] * (i / Math.max(1, fadeOutSamples)));
   }
 
   const cleanWav = buildWavFromPcm16Mono(trimmed, sampleRate);
@@ -1563,89 +1608,89 @@ function getNooraniyaTimingSpec(mode: NooraniyaTimingMode, text: string): {
     case 'harakah':
       return {
         style:
-          'Crisp Al-Qaida Al-Nooraniya teacher: pronounce short Fatha, Kasra, Damma, and Tanween strictly 1 short beat (~0.25s per syllable) with zero vowel dragging and brief clean breaks',
+          'Spoken Standard Arabic announcer: read the short syllables briskly and cleanly in 1 short beat each (~0.25s per syllable) at normal speaking speed. Zero singing, chanting, or vowel stretching.',
         liveInstruction:
-          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce the short Harakat/Tanween crisply in 1 short beat each (~0.25s per syllable) without elongating vowels. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(2.8, 0.85 + words * 0.42),
-        maxGapMs: 130,
-        keepGapMs: 90,
+          'You are a brisk Standard Arabic speaker. Pronounce each short syllable crisply in 1 short beat at normal speech pace with zero singing or vowel elongation. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(2.6, 0.8 + words * 0.38),
+        maxGapMs: 180,
+        keepGapMs: 100,
       };
     case 'madd2':
       return {
         style:
-          'Clear standard Arabic pronunciation, read once crisply at normal speaking speed with a light natural 2-count long vowel and zero singing or extra dragging',
+          'Spoken Standard Arabic announcer: read once crisply at normal speaking speed with a light natural 2-count long vowel and zero singing or chanting.',
         liveInstruction:
-          'You are a Classical Arabic teacher. Read once crisply at normal speaking speed without singing or over-stretching the final vowel. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(2.6, 0.9 + words * 0.48),
-        maxGapMs: 135,
-        keepGapMs: 95,
+          'You are a Standard Arabic speaker. Read once crisply at normal conversational speed without singing or over-stretching the vowel. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(2.5, 0.85 + words * 0.44),
+        maxGapMs: 180,
+        keepGapMs: 100,
       };
     case 'madd6':
       return {
         style:
-          'Clear Classical Arabic teacher pronouncing Huruf Muqattaat with a measured ~2-second hold on stretched letters cleanly once without singing or dragging beyond 2.5 seconds',
+          'Clear Classical Arabic teacher: pronounce Huruf Muqattaat with a clean, steady ~2-second hold on stretched letters once without singing or dragging past 2.5 seconds.',
         liveInstruction:
-          'You are a Classical Arabic teacher. Pronounce Huruf Muqattaat / Madd Lazim with a measured ~2-second hold per stretched letter cleanly once without excess dragging. Speak only the Arabic text.',
-        maxExpectedSec: words >= 2 ? Math.min(5.8, 1.4 + words * 1.35) : 3.2,
-        maxGapMs: 160,
-        keepGapMs: 115,
+          'You are a Classical Arabic teacher. Pronounce Huruf Muqattaat cleanly once with a measured ~2-second hold per stretched letter without singing past 2.5 seconds. Speak only the Arabic text.',
+        maxExpectedSec: words >= 2 ? Math.min(5.2, 1.4 + words * 1.25) : 2.9,
+        maxGapMs: 210,
+        keepGapMs: 120,
       };
     case 'sukoon':
       return {
         style:
-          'Crisp Al-Qaida Al-Nooraniya teacher for Sukoon and Qalqalah: keep short vowels 1 beat, settle cleanly on Sukoon with light Qalqalah bounce and zero vowel dragging',
+          'Spoken Standard Arabic announcer: pronounce Sukoon and Qalqalah examples crisply at normal speaking pace with 1-beat short vowels and zero singing or vowel dragging.',
         liveInstruction:
-          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce Sukoon/Qalqalah examples crisply without stretching preceding vowels. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(3.3, 0.9 + words * 0.5),
-        maxGapMs: 135,
-        keepGapMs: 95,
+          'You are a Standard Arabic speaker. Pronounce the Sukoon/Qalqalah Arabic words crisply at natural speech pace without stretching preceding vowels or singing. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(3.0, 0.85 + words * 0.46),
+        maxGapMs: 180,
+        keepGapMs: 100,
       };
     case 'shaddah':
       return {
         style:
-          'Clear Al-Qaida Al-Nooraniya teacher for Shaddah and Ghunnah: articulate the doubled letter cleanly (2-beat Ghunnah only on doubled Noon/Meem) at a steady crisp pace with no extra vowel stretch',
+          'Spoken Standard Arabic announcer: articulate the doubled consonant cleanly at normal speaking speed (brief 2-beat Ghunnah only on doubled Noon/Meem) with zero singing or extra vowel stretch.',
         liveInstruction:
-          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce the Shaddah cleanly with 2 beats only on Noon/Meem Ghunnah and crisp short vowels. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(3.6, 1.0 + words * 0.55),
-        maxGapMs: 140,
-        keepGapMs: 100,
+          'You are a Standard Arabic speaker. Pronounce the Shaddah cleanly at normal speech speed without singing or extra vowel dragging. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(3.2, 0.9 + words * 0.5),
+        maxGapMs: 190,
+        keepGapMs: 110,
       };
     case 'tajweed':
       return {
         style:
-          'Clear, steady Classical Arabic teacher pronouncing each Quranic word or phrase cleanly and concisely at natural speech speed without singing or dragging pausal endings',
+          'Clear, steady Classical Arabic teacher pronouncing each Quranic phrase cleanly and concisely at natural speaking speed without singing or dragging pausal endings.',
         liveInstruction:
-          'You are a Classical Arabic teacher. Read the Quranic word or phrase concisely at natural speech pace without singing or over-dragging pausal endings. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(6.8, 1.2 + words * 0.8),
-        maxGapMs: 175,
-        keepGapMs: 120,
+          'You are a Classical Arabic teacher. Read the Quranic phrase concisely at natural speech speed without singing or over-dragging pausal endings. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(6.2, 1.1 + words * 0.72),
+        maxGapMs: 220,
+        keepGapMs: 130,
       };
     case 'spelling':
       return {
         style:
-          'Brisk Al-Qaida Al-Nooraniya spelling (Hijaa) teacher: read the letter name, harakah label, and final sound smoothly in one concise flow without long gaps or dragging',
+          'Brisk Standard Arabic speaker: read the letter names, harakah label, and final word smoothly at normal speaking speed without long gaps, chanting, or stretching.',
         liveInstruction:
-          'You are an Al-Qaida Al-Nooraniya spelling teacher. Read the concise Arabic Hijaa spelling briskly and smoothly with short pauses. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(6.2, 1.3 + words * 0.55),
-        maxGapMs: 145,
-        keepGapMs: 105,
+          'You are a Standard Arabic speaker. Read the concise Arabic spelling briskly and smoothly at normal speech speed with short pauses. Speak only the Arabic text.',
+        maxExpectedSec: Math.min(5.6, 1.2 + words * 0.5),
+        maxGapMs: 190,
+        keepGapMs: 110,
       };
     case 'letter':
     default:
       return {
         style:
-          'Crisp Al-Qaida Al-Nooraniya teacher pronouncing the Arabic letter name ONCE clearly in ~0.8 to 1.4 seconds total, zero repetition and no singing or over-stretching',
+          'Spoken Standard Arabic dictionary announcer: pronounce the Arabic letter name ONCE clearly and plainly in ~0.8 to 1.3 seconds at normal speaking speed. Zero repetition, zero singing, zero melodic chanting, zero vowel dragging.',
         liveInstruction:
-          'You are an Arabic Al-Qaida Al-Nooraniya teacher. Pronounce the single Arabic letter name once cleanly in ~1 second without dragging or repeating it. Speak only the Arabic text.',
-        maxExpectedSec: words >= 2 ? 2.4 : 1.85,
-        maxGapMs: 135,
-        keepGapMs: 95,
+          'You are a crisp Standard Arabic dictionary speaker. Pronounce the Arabic letter name once plainly in ~1 second at normal speech speed without singing, chanting, or dragging. Speak only the Arabic text.',
+        maxExpectedSec: words >= 2 ? 2.25 : 1.75,
+        maxGapMs: 180,
+        keepGapMs: 100,
       };
   }
 }
 
 function buildNooraniyaCacheKey(voice: string, mode: NooraniyaTimingMode, cleanText: string): string {
-  return `nr5|${voice}|${mode}|${cleanText}`;
+  return `nr6|${voice}|${mode}|${cleanText}`;
 }
 
 function resolveGeminiTtsVoice(voice: NooraniyaVoiceId): 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr' {
@@ -1810,7 +1855,7 @@ export async function generateNooraniyaTileSpeech(opts: {
           },
         },
       }),
-      7_000
+      9_000
     );
 
     const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
@@ -1825,21 +1870,21 @@ export async function generateNooraniyaTileSpeech(opts: {
 
   const priority = opts.priority === 'low' ? 'low' : 'high';
   const task = withNooraniyaSynthSlot(priority, async () => {
-    let audioOut: { audioBase64: string; mimeType: string; durationSec?: number } | null = null;
+    let audioOut: { audioBase64: string; mimeType: string; durationSec: number } | null = null;
     let lastError: unknown;
 
     if (Date.now() >= nooraniyaTtsCooldownUntil) {
       try {
         const firstAttempt = await synthesizeDirectTts('gemini-3.8-flash-lite-tts', timingSpec.style);
-        if (firstAttempt && firstAttempt.durationSec > 0.1) {
+        if (firstAttempt && firstAttempt.durationSec > 0.14) {
           audioOut = firstAttempt;
-          if (firstAttempt.durationSec > timingSpec.maxExpectedSec * 1.75) {
+          if (firstAttempt.durationSec > timingSpec.maxExpectedSec * 1.25) {
             try {
               const crispRetry = await synthesizeDirectTts(
                 'gemini-3.8-flash-tts',
-                'Standard Classical Arabic dictionary pronunciation, read once briskly and concisely in ~1 to 2 seconds without singing or over-stretching any vowel'
+                'Standard spoken Arabic dictionary pronunciation, read once briskly at normal conversational speed in ~1 second without singing, chanting, or stretching any vowel'
               );
-              if (crispRetry && crispRetry.durationSec > 0.16 && crispRetry.durationSec < firstAttempt.durationSec) {
+              if (crispRetry && crispRetry.durationSec > 0.14 && crispRetry.durationSec < firstAttempt.durationSec) {
                 audioOut = crispRetry;
               }
             } catch {
@@ -1870,40 +1915,55 @@ export async function generateNooraniyaTileSpeech(opts: {
         } catch (err2) {
           lastError = err2;
           if (isTransientAiError(err2)) {
-            nooraniyaTtsCooldownUntil = Date.now() + 8_000;
+            nooraniyaTtsCooldownUntil = Date.now() + 2_500;
           }
         }
       }
     }
 
-    if (!audioOut) {
+    if (!audioOut || audioOut.durationSec > timingSpec.maxExpectedSec * 1.9) {
       try {
         const liveOut = await synthesizeSpeechViaLiveApi({
           text: cleanText,
           voice,
-          timeoutMs: 6_500,
+          timeoutMs: 8_500,
           systemInstruction: timingSpec.liveInstruction,
         });
-        audioOut = cleanNooraniyaWavBase64(liveOut.audioBase64, {
+        const cleanedLive = cleanNooraniyaWavBase64(liveOut.audioBase64, {
           maxGapMs: timingSpec.maxGapMs,
           keepGapMs: timingSpec.keepGapMs,
         });
+        if (
+          cleanedLive.durationSec > 0.14 &&
+          (!audioOut || cleanedLive.durationSec < audioOut.durationSec)
+        ) {
+          audioOut = cleanedLive;
+        }
       } catch (liveErr) {
-        mapAiError(liveErr ?? lastError);
+        if (!audioOut) {
+          mapAiError(liveErr ?? lastError);
+        }
       }
     }
 
-    const finalClip = { audioBase64: audioOut.audioBase64, mimeType: audioOut.mimeType };
-    if (nooraniyaTtsCache.size >= 600) {
-      const oldest = nooraniyaTtsCache.keys().next().value;
-      if (oldest) nooraniyaTtsCache.delete(oldest);
+    if (!audioOut) {
+      mapAiError(lastError ?? new Error('AI_EMPTY_RESPONSE'));
     }
-    nooraniyaTtsCache.set(cacheKey, {
-      audioBase64: finalClip.audioBase64,
-      mimeType: finalClip.mimeType,
-      expiresAt: Date.now() + 24 * 3600_000,
-    });
-    saveDiskCachedNooraniya(cacheKey, finalClip.audioBase64);
+
+    const finalClip = { audioBase64: audioOut.audioBase64, mimeType: audioOut.mimeType };
+    const isReasonableDuration = audioOut.durationSec <= timingSpec.maxExpectedSec * 2.2;
+    if (isReasonableDuration) {
+      if (nooraniyaTtsCache.size >= 600) {
+        const oldest = nooraniyaTtsCache.keys().next().value;
+        if (oldest) nooraniyaTtsCache.delete(oldest);
+      }
+      nooraniyaTtsCache.set(cacheKey, {
+        audioBase64: finalClip.audioBase64,
+        mimeType: finalClip.mimeType,
+        expiresAt: Date.now() + 24 * 3600_000,
+      });
+      saveDiskCachedNooraniya(cacheKey, finalClip.audioBase64);
+    }
 
     return finalClip;
   });

@@ -199,6 +199,21 @@ function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer | undefined {
   }
 }
 
+function isValidAudioBinary(buf: ArrayBuffer, mimeType: string): boolean {
+  const lowerMime = (mimeType || '').toLowerCase();
+  if (lowerMime.includes('text/html') || lowerMime.includes('application/json') || buf.byteLength < 100) {
+    return false;
+  }
+  const b = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+  if (b.length < 4) return false;
+  const isRiff = b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46;
+  const isOgg = b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53;
+  const isId3 = b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33;
+  const isFlac = b[0] === 0x66 && b[1] === 0x4c && b[2] === 0x61 && b[3] === 0x43;
+  const isMp3Sync = b[0] === 0xff && (b[1] & 0xe0) === 0xe0;
+  return isRiff || isOgg || isId3 || isFlac || isMp3Sync;
+}
+
 export function PublicNooraniyaPage({ embedded = false }: { embedded?: boolean }) {
   const { lang } = useI18n();
   const toast = useToast();
@@ -505,51 +520,51 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       const isPrewarm = Boolean(opts?.isPrewarm);
       const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}&mode=${encodeURIComponent(timingMode)}${isPrewarm ? '&prewarm=1' : ''}`;
       const fetchPromise = (async (): Promise<NooraniyaAudioEntry | null> => {
-        const controller = new AbortController();
-        const timeoutId = window.setTimeout(() => controller.abort(), isPrewarm ? 9000 : 12000);
-        let shouldTryPostFallback = false;
-        try {
-          const res = await fetch(audioUrl, { signal: controller.signal });
-          if (res.ok) {
-            const arrayBuffer = await res.arrayBuffer();
-            if (arrayBuffer.byteLength > 60) {
-              const mime = res.headers.get('content-type') || 'audio/wav';
-              const blob = new Blob([arrayBuffer], { type: mime });
-              const objUrl = URL.createObjectURL(blob);
-              const entry: NooraniyaAudioEntry = { src: objUrl, arrayBuffer };
-              ttsCacheRef.current.set(cacheKey, entry);
-              return entry;
+        const maxAttempts = isPrewarm ? 1 : 3;
+        for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+          if (attempt > 0) {
+            await new Promise((r) => window.setTimeout(r, attempt === 1 ? 260 : 650));
+          }
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), isPrewarm ? 10000 : 14000);
+          try {
+            const res = await fetch(audioUrl, { signal: controller.signal });
+            if (res.ok) {
+              const mime = res.headers.get('content-type') || '';
+              const arrayBuffer = await res.arrayBuffer();
+              if (isValidAudioBinary(arrayBuffer, mime)) {
+                const blob = new Blob([arrayBuffer], { type: mime || 'audio/wav' });
+                const objUrl = URL.createObjectURL(blob);
+                const entry: NooraniyaAudioEntry = { src: objUrl, arrayBuffer };
+                ttsCacheRef.current.set(cacheKey, entry);
+                return entry;
+              }
             }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError' && isPrewarm) {
+              return null;
+            }
+          } finally {
+            window.clearTimeout(timeoutId);
           }
-          // Only retry POST if GET route is missing/not allowed; avoid duplicating upstream/429/5xx failures
-          if (res.status === 404 || res.status === 405) {
-            shouldTryPostFallback = true;
-          } else {
-            return null;
-          }
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') {
-            return null;
-          }
-          shouldTryPostFallback = !isPrewarm;
-        } finally {
-          window.clearTimeout(timeoutId);
         }
 
-        if (!shouldTryPostFallback) return null;
+        if (isPrewarm) return null;
 
         try {
           const res = await apiFetch<{ audioBase64?: string; mimeType?: string }>('/api/nooraniya/speak', {
             method: 'POST',
-            body: JSON.stringify({ text: clean, voice, mode: timingMode, prewarm: isPrewarm }),
+            body: JSON.stringify({ text: clean, voice, mode: timingMode, prewarm: false }),
           });
           if (res.audioBase64) {
             const mime = res.mimeType || 'audio/wav';
-            const src = `data:${mime};base64,${res.audioBase64}`;
             const arrayBuffer = decodeBase64ToArrayBuffer(res.audioBase64);
-            const entry: NooraniyaAudioEntry = { src, arrayBuffer };
-            ttsCacheRef.current.set(cacheKey, entry);
-            return entry;
+            if (arrayBuffer && isValidAudioBinary(arrayBuffer, mime)) {
+              const src = `data:${mime};base64,${res.audioBase64}`;
+              const entry: NooraniyaAudioEntry = { src, arrayBuffer };
+              ttsCacheRef.current.set(cacheKey, entry);
+              return entry;
+            }
           }
         } catch {
           // handled by caller
@@ -572,14 +587,14 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     let cancelled = false;
     const items = activeLesson.items;
     const curIdx = Math.max(0, items.findIndex((it) => it.id === selectedItemId));
-    const windowItems = items.slice(curIdx, curIdx + 4);
+    const windowItems = items.slice(curIdx, curIdx + 3);
 
     const warmSequentially = async () => {
       for (const item of windowItems) {
         if (cancelled) return;
         while (interactiveFetchCountRef.current > 0) {
           if (cancelled) return;
-          await new Promise((r) => window.setTimeout(r, 150));
+          await new Promise((r) => window.setTimeout(r, 180));
         }
         const spoken = getSpokenTextForItem(item, readingMode).trim();
         const timingMode = getTimingModeForItem(item, lessonNumber, readingMode);
@@ -587,13 +602,13 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         if (!spoken || ttsCacheRef.current.has(key)) continue;
         await fetchOrGetTileAudioSrc(spoken, reciterVoice, timingMode, { isPrewarm: true });
         if (cancelled) return;
-        await new Promise((r) => window.setTimeout(r, 140));
+        await new Promise((r) => window.setTimeout(r, 280));
       }
     };
 
     const startTimer = window.setTimeout(() => {
       void warmSequentially();
-    }, 220);
+    }, 320);
 
     return () => {
       cancelled = true;
@@ -601,7 +616,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     };
   }, [activeLesson.items, fetchOrGetTileAudioSrc, getSpokenTextForItem, lessonNumber, readingMode, reciterVoice, selectedItemId]);
 
-  // Pre-warm next 2 upcoming items during sequential lesson playback
+  // Pre-warm next upcoming item during sequential lesson playback
   const prewarmUpcomingItems = useCallback(
     (currentItemId: string) => {
       if (!playbackRef.current.isPlaying || playbackRef.current.repeatScope !== 'lesson_each') {
@@ -611,12 +626,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         playbackRef.current;
       const idx = items.findIndex((i) => i.id === currentItemId);
       if (idx < 0) return;
-      for (const offset of [1, 2]) {
-        const next = items[idx + offset];
-        if (next) {
-          const timingMode = getTimingModeForItem(next, curLesson, curReadingMode);
-          void fetchOrGetTileAudioSrc(getSpokenTextForItem(next), curVoice, timingMode, { isPrewarm: true });
-        }
+      const next = items[idx + 1];
+      if (next) {
+        const timingMode = getTimingModeForItem(next, curLesson, curReadingMode);
+        void fetchOrGetTileAudioSrc(getSpokenTextForItem(next), curVoice, timingMode, { isPrewarm: true });
       }
     },
     [fetchOrGetTileAudioSrc, getSpokenTextForItem]
@@ -656,6 +669,11 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
 
       const handleAudioFailure = () => {
         if (playbackSeqRef.current !== mySeq) return;
+        const broken = ttsCacheRef.current.get(cacheKey);
+        if (broken) {
+          if (broken.src.startsWith('blob:')) URL.revokeObjectURL(broken.src);
+          ttsCacheRef.current.delete(cacheKey);
+        }
         const startedAt = Date.now();
         speakBrowserFallback(spokenText, 'ar', () => {
           if (playbackSeqRef.current !== mySeq) return;
@@ -832,7 +850,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         );
         if (resp.ok) {
           const blob = await resp.blob();
-          if (blob.size > 44) {
+          if (blob.type.toLowerCase().startsWith('audio/') && blob.size > 100) {
             coachPresetCacheRef.current.set(key, URL.createObjectURL(blob));
           }
         }

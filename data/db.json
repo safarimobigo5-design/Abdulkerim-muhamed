@@ -3550,8 +3550,8 @@
   ],
   "pushSubscriptions": [],
   "pushConfig": {
-    "vapidPublicKey": "BOBWug9ieTBKQ0vI5E8y5bDOCxEB7OjzjCyw2A-U1IC3nezGkpjrFh5mX3v7ePvWPUmUcLmfePda3O761e_f9UA",
-    "vapidPrivateKey": "qABvrg7HfeqR1bYLqlcYGWS82jLmTSyNmhiyh2cKl3U",
+    "vapidPublicKey": "BBccpmUNkeqiPvCR05z-cMK_e5WVOna7-5N9Z9GSF3lwg_NY630fEPERhe0M7tVcjbaTyTm5XlxL1V4zgNhueKw",
+    "vapidPrivateKey": "tRU70gfv57bWKde3_414ge-0wUNPAqIvV4DXvFScBxE",
     "subject": "mailto:abuanes0935@gmail.com"
   }
 }
