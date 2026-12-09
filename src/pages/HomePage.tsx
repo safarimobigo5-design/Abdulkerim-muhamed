@@ -28,7 +28,7 @@ import { AlFalahStudioShowcase } from '../components/AlFalahStudioShowcase.tsx';
 import { PublicLivePlayer } from '../components/PublicLivePlayer.tsx';
 import { PublicRegisterForm } from '../components/PublicRegisterForm.tsx';
 import { PublicRegistrationLookup } from '../components/PublicRegistrationLookup.tsx';
-import { PWAInstallButton } from '../components/PWAControls.tsx';
+import { PWAInstallButton, PushAlertsButton } from '../components/PWAControls.tsx';
 import { SafinatAiAssistant } from '../components/SafinatAiAssistant.tsx';
 import {
   EmailBrandIcon,
@@ -321,7 +321,8 @@ export function HomePage() {
           </nav>
 
           {/* Zone 3: Language Switcher + Primary Registration CTA */}
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            <PushAlertsButton tone="dark" compact />
             <PWAInstallButton tone="dark" compact />
             <LanguageSwitch tone="dark" />
             <a

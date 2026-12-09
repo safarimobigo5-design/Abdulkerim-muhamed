@@ -39,7 +39,23 @@ import {
   verifyAnyAdminRecoveryKey,
   verifyRecoveryKeyHash,
 } from './server/adminConfig.ts';
-import { loadDb, makeId, pushNotification, sanitizeAccount, saveDb } from './server/store.ts';
+import {
+  dispatchPushForNotification,
+  ensureVapidConfig,
+  filterSubscriptionsByAudience,
+  isValidPushEndpoint,
+  sendWebPushToTargets,
+  type PushBroadcastAudience,
+} from './server/pushService.ts';
+import {
+  loadDb,
+  makeId,
+  pushNotification,
+  sanitizeAccount,
+  saveDb,
+  setOnPushNotificationHook,
+  type PushSubscriptionRecord,
+} from './server/store.ts';
 import { SAFINAT_CHAPTERS } from './src/data/safinatChapters.ts';
 import { SAFINAT_QUESTIONS } from './src/data/safinatQuestions.ts';
 import {
@@ -2677,6 +2693,229 @@ async function startServer() {
     }
     saveDb();
     res.json({ ok: true });
+  });
+
+  // Web Push Notifications (background delivery even when installed PWA is closed)
+  setOnPushNotificationHook((db, item) => {
+    void dispatchPushForNotification(db, item);
+  });
+  ensureVapidConfig(loadDb());
+
+  const pushTestCooldown = new Map<string, number>();
+
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    const cfg = ensureVapidConfig(loadDb());
+    res.json({ publicKey: cfg.publicKey });
+  });
+
+  app.post('/api/push/subscribe', (req, res) => {
+    const ipKey = `pushsub:${(req.ip || req.socket?.remoteAddress || 'unknown').toString()}`;
+    if (!checkPublicSubmissionRateLimit(ipKey)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+      return;
+    }
+    const { subscription, lang } = (req.body ?? {}) as {
+      subscription?: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+      lang?: unknown;
+    };
+    const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint.trim() : '';
+    const p256dh = typeof subscription?.keys?.p256dh === 'string' ? subscription.keys.p256dh.trim() : '';
+    const authKey = typeof subscription?.keys?.auth === 'string' ? subscription.keys.auth.trim() : '';
+
+    if (!isValidPushEndpoint(endpoint) || p256dh.length < 20 || p256dh.length > 300 || authKey.length < 8 || authKey.length > 200) {
+      res.status(400).json({ error: 'Valid browser push subscription required' });
+      return;
+    }
+
+    const db = loadDb();
+    const bearer = getToken(req);
+    const resolved = bearer ? resolveSessionFromToken(db, bearer) : null;
+    const requestedHeaderRole = req.headers['x-active-role'] as string | undefined;
+    let boundUserId: string | null = null;
+    let boundRole: Role | null = null;
+    if (resolved?.user && resolved.user.is_active) {
+      boundUserId = resolved.user.id;
+      boundRole =
+        isValidRole(requestedHeaderRole) && resolved.user.roles.includes(requestedHeaderRole)
+          ? requestedHeaderRole
+          : resolved.role && isValidRole(resolved.role) && resolved.user.roles.includes(resolved.role)
+          ? resolved.role
+          : resolved.user.roles[0] ?? null;
+    }
+
+    const cleanLang: 'am' | 'ar' | 'en' =
+      lang === 'en' || lang === 'ar' || lang === 'am' ? lang : 'am';
+    const nowIso = new Date().toISOString();
+    if (!Array.isArray(db.pushSubscriptions)) db.pushSubscriptions = [];
+    const existing = db.pushSubscriptions.find((s) => s.endpoint === endpoint);
+
+    if (existing) {
+      existing.keys = { p256dh, auth: authKey };
+      existing.lang = cleanLang;
+      if (boundUserId) {
+        existing.user_id = boundUserId;
+        existing.role = boundRole;
+      }
+      existing.updated_at = nowIso;
+    } else {
+      const created: PushSubscriptionRecord = {
+        id: makeId('psub'),
+        endpoint,
+        keys: { p256dh, auth: authKey },
+        user_id: boundUserId,
+        role: boundRole,
+        lang: cleanLang,
+        created_at: nowIso,
+        updated_at: nowIso,
+        last_sent_at: null,
+      };
+      db.pushSubscriptions.unshift(created);
+      if (db.pushSubscriptions.length > 5000) {
+        db.pushSubscriptions = db.pushSubscriptions.slice(0, 5000);
+      }
+    }
+
+    saveDb();
+    res.json({
+      ok: true,
+      subscribed: true,
+      boundRole,
+    });
+  });
+
+  app.post('/api/push/unsubscribe', (req, res) => {
+    const endpoint = typeof (req.body as { endpoint?: unknown })?.endpoint === 'string'
+      ? String((req.body as { endpoint?: string }).endpoint).trim()
+      : '';
+    if (!endpoint) {
+      res.status(400).json({ error: 'Endpoint required' });
+      return;
+    }
+    const db = loadDb();
+    if (Array.isArray(db.pushSubscriptions)) {
+      db.pushSubscriptions = db.pushSubscriptions.filter((s) => s.endpoint !== endpoint);
+      saveDb();
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/test', async (req, res) => {
+    const ipKey = (req.ip || req.socket?.remoteAddress || 'unknown').toString();
+    const now = Date.now();
+    const last = pushTestCooldown.get(ipKey) ?? 0;
+    if (now - last < 5000) {
+      res.status(429).json({ error: 'Please wait a few seconds before testing again.' });
+      return;
+    }
+    pushTestCooldown.set(ipKey, now);
+    const endpoint = typeof (req.body as { endpoint?: unknown })?.endpoint === 'string'
+      ? String((req.body as { endpoint?: string }).endpoint).trim()
+      : '';
+    if (!isValidPushEndpoint(endpoint)) {
+      res.status(400).json({ error: 'Valid push endpoint required' });
+      return;
+    }
+    const db = loadDb();
+    const sub = (db.pushSubscriptions ?? []).find((s) => s.endpoint === endpoint);
+    if (!sub) {
+      res.status(404).json({ error: 'Subscription not registered on server' });
+      return;
+    }
+    const result = await sendWebPushToTargets(db, [sub], {
+      title_am: 'አል-ፈላህ ማሳወቂያ ተሳክቷል!',
+      title_en: 'Al-Falah Background Alerts Ready!',
+      title_ar: 'تم تفعيل إشعارات مركز الفلاح بنجاح!',
+      body_am: 'አፑ ቢዘጋም እንኳ ቀጥታ ስርጭት፣ መልዕክቶች እና የቁርዓን ሰዓት ማሳወቂያዎች በስልክዎ ላይ ይደርሱዎታል።',
+      body_en: 'Notifications for live classes, messages, and Quran study times will now reach your device even when the app is closed.',
+      body_ar: 'ستصلك تنبيهات البث المباشر والرسائل ومواعيد القرآن حتى عندما يكون التطبيق مغلقاً.',
+      url: '/',
+      tag: 'alfalah-test',
+    });
+    res.json({ ok: result.sent > 0, ...result });
+  });
+
+  app.get('/api/push/stats', requireAuth, (req: AuthedRequest, res) => {
+    if (!isAdminOrOwnerRole(req.activeRole!)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    const db = loadDb();
+    const subs = db.pushSubscriptions ?? [];
+    res.json({
+      total: subs.length,
+      staff: subs.filter((s) => Boolean(s.role) && s.role !== 'student').length,
+      students: subs.filter((s) => s.role === 'student').length,
+      publicGuests: subs.filter((s) => !s.role).length,
+    });
+  });
+
+  app.post('/api/push/broadcast', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const role = req.activeRole!;
+    if (!isAdminOrOwnerRole(role) || !isExclusiveAdminEmail(user.email)) {
+      res.status(403).json({ error: 'ADMIN_EMAIL_RESTRICTED' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      title_am?: string;
+      title_en?: string;
+      body_am?: string;
+      body_en?: string;
+      url?: string;
+      audience?: string;
+    };
+    const cleanBodyAm = (body.body_am ?? '').trim().slice(0, 260);
+    const cleanBodyEn = (body.body_en ?? '').trim().slice(0, 260);
+    if (!cleanBodyAm && !cleanBodyEn) {
+      res.status(400).json({ error: 'Announcement message is required' });
+      return;
+    }
+    const cleanTitleAm = (body.title_am ?? '').trim().slice(0, 120) || 'የአል-ፈላህ ማዕከል ማሳወቂያ';
+    const cleanTitleEn = (body.title_en ?? '').trim().slice(0, 120) || 'Al-Falah Center Notice';
+    const rawUrl = (body.url ?? '/').trim();
+    const safeUrl = rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl.slice(0, 160) : '/';
+    const audience: PushBroadcastAudience =
+      body.audience === 'staff' ||
+      body.audience === 'students' ||
+      body.audience === 'public'
+        ? body.audience
+        : 'all';
+
+    const db = loadDb();
+    const targets = filterSubscriptionsByAudience(db, audience);
+    const result = await sendWebPushToTargets(db, targets, {
+      title_am: cleanTitleAm,
+      title_en: cleanTitleEn,
+      title_ar: cleanTitleEn,
+      body_am: cleanBodyAm || cleanBodyEn,
+      body_en: cleanBodyEn || cleanBodyAm,
+      body_ar: cleanBodyEn || cleanBodyAm,
+      url: safeUrl,
+      tag: `admin-broadcast-${audience}`,
+      urgent: true,
+    });
+
+    // Also record in portal alerts when targeting portal audiences
+    if (audience === 'all' || audience === 'staff' || audience === 'students') {
+      db.notifications.unshift({
+        id: makeId('not'),
+        user_id: null,
+        target_role: audience === 'students' ? 'student' : null,
+        title_en: `${cleanTitleEn}: ${cleanBodyEn || cleanBodyAm}`,
+        title_am: `${cleanTitleAm}: ${cleanBodyAm || cleanBodyEn}`,
+        link: safeUrl,
+        is_read: false,
+        created_at: new Date().toISOString(),
+      });
+      saveDb();
+    }
+
+    res.json({
+      ok: true,
+      audience,
+      total: targets.length,
+      ...result,
+    });
   });
 
   // End-to-End Encryption (E2EE) Public Key Registry & Zero-Knowledge Backup Vault
@@ -9403,6 +9642,77 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
       }
     });
   }
+
+  const runBackgroundQuranStudyPushCheck = () => {
+    try {
+      const db = loadDb();
+      const schedules = db.quranStudySchedules ?? [];
+      if (schedules.length === 0 || (db.pushSubscriptions ?? []).length === 0) return;
+
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Addis_Ababa',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now);
+      const getPart = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+      const todayStr = `${getPart('year')}-${getPart('month')}-${getPart('day')}`;
+      const hh = Number(getPart('hour'));
+      const mm = Number(getPart('minute'));
+      if (!Number.isFinite(hh) || !Number.isFinite(mm)) return;
+      const nowMins = (hh === 24 ? 0 : hh) * 60 + mm;
+
+      const slotNamesAm = ['የጠዋት ጥናት', 'የከሰዓት ጥናት', 'የማታ ጥናት'];
+      const slotNamesEn = ['Morning Session', 'Afternoon Session', 'Evening Session'];
+
+      let dirty = false;
+      for (const sch of schedules) {
+        if (!sch.enabled) continue;
+        for (let idx = 0; idx < 3; idx++) {
+          const target = sch.times?.[idx];
+          if (!target || !/^\d{2}:\d{2}$/.test(target)) continue;
+          const [th, tm] = target.split(':').map(Number);
+          const targetMins = (th || 0) * 60 + (tm || 0);
+          const diff = nowMins - targetMins;
+          const slotKey = `slot_${idx}`;
+          if (diff >= 0 && diff <= 3 && sch.last_called_slots?.[slotKey] !== todayStr) {
+            if (!sch.last_called_slots) sch.last_called_slots = {};
+            sch.last_called_slots[slotKey] = todayStr;
+            dirty = true;
+            const studentRow = sch.student_id
+              ? db.students.find((st) => st.id === sch.student_id)
+              : null;
+            const targetUserId = studentRow?.user_id ?? null;
+            const targets = targetUserId
+              ? (db.pushSubscriptions ?? []).filter((s) => s.user_id === targetUserId)
+              : (db.pushSubscriptions ?? []).filter((s) => !s.role || s.role === 'student');
+            if (targets.length > 0) {
+              void sendWebPushToTargets(db, targets, {
+                title_am: `የቁርዓን ጥናት ሰዓት · ${sch.full_name}`,
+                title_en: `Quran Study Time · ${sch.full_name}`,
+                title_ar: `حان وقت دراسة القرآن · ${sch.full_name}`,
+                body_am: `${sch.full_name}፣ የ${slotNamesAm[idx] ?? ''} (${target}) ሰዓትዎ ደርሷል!`,
+                body_en: `${sch.full_name}, your ${slotNamesEn[idx] ?? 'Quran study'} (${target}) session is ready.`,
+                body_ar: `يا ${sch.full_name}، حان موعد تلاوة القرآن الكريم (${target})!`,
+                url: '/quran',
+                tag: `quran-${sch.id}-${idx}`,
+                urgent: true,
+              });
+            }
+          }
+        }
+      }
+      if (dirty) saveDb();
+    } catch {
+      // ignore scheduler error
+    }
+  };
+
+  setInterval(runBackgroundQuranStudyPushCheck, 45_000);
 
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${port}`);

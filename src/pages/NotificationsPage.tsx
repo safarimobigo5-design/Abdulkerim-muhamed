@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, Lock, Mail, MessageSquarePlus, Reply, Send, ShieldCheck } from 'lucide-react';
+import { Bell, Lock, Mail, Megaphone, MessageSquarePlus, Reply, Send, ShieldCheck } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { E2eeVaultModal } from '../components/E2eeVaultModal.tsx';
+import { PushAlertsButton } from '../components/PWAControls.tsx';
 import {
   Button,
   Card,
@@ -85,6 +86,14 @@ export function NotificationsPage() {
   // Reply modal
   const [replyTarget, setReplyTarget] = useState<StaffMessage | null>(null);
   const [replyBody, setReplyBody] = useState('');
+
+  // Admin Push Broadcast modal
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastAudience, setBroadcastAudience] = useState<'all' | 'students' | 'staff' | 'public'>('all');
+  const [broadcastTitleAm, setBroadcastTitleAm] = useState('');
+  const [broadcastBodyAm, setBroadcastBodyAm] = useState('');
+  const [broadcastUrl, setBroadcastUrl] = useState('/');
+  const [pushStats, setPushStats] = useState<{ total: number; staff: number; students: number; publicGuests: number } | null>(null);
 
   useEffect(() => {
     setTargetRole(isAdminOrOwner ? 'supervisor' : 'admin');
@@ -293,6 +302,53 @@ export function NotificationsPage() {
     }
   }
 
+  async function openBroadcastModal() {
+    setBroadcastOpen(true);
+    try {
+      const stats = await apiFetch<{ total: number; staff: number; students: number; publicGuests: number }>(
+        '/api/push/stats',
+        { role: activeRole }
+      );
+      setPushStats(stats);
+    } catch {
+      setPushStats(null);
+    }
+  }
+
+  async function handleSendBroadcast(e: React.FormEvent) {
+    e.preventDefault();
+    if (!broadcastBodyAm.trim()) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; sent: number; total: number }>(
+        '/api/push/broadcast',
+        {
+          method: 'POST',
+          role: activeRole,
+          body: JSON.stringify({
+            title_am: broadcastTitleAm.trim() || 'የአል-ፈላህ ማዕከል ማሳወቂያ',
+            title_en: broadcastTitleAm.trim() || 'Al-Falah Center Notice',
+            body_am: broadcastBodyAm.trim(),
+            body_en: broadcastBodyAm.trim(),
+            url: broadcastUrl,
+            audience: broadcastAudience,
+          }),
+        }
+      );
+      toast.success(
+        t('pushBroadcastSentToast', { sent: res.sent, total: res.total })
+      );
+      setBroadcastOpen(false);
+      setBroadcastTitleAm('');
+      setBroadcastBodyAm('');
+      await refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const unreadAlertsCount = list.filter((n) => !n.is_read).length;
   const unreadMessagesCount = messages.filter(
     (m) => !m.is_read && (m.target_role === activeRole || (activeRole === 'owner' && m.target_role === 'admin'))
@@ -460,6 +516,13 @@ export function NotificationsPage() {
         sub={t('directMessages')}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <PushAlertsButton role={activeRole} />
+            {isAdminOrOwner && (
+              <Button variant="secondary" onClick={openBroadcastModal}>
+                <Megaphone className="size-4" />
+                {t('sendAppPushBroadcastBtn')}
+              </Button>
+            )}
             <Button onClick={() => setComposeOpen(true)}>
               <MessageSquarePlus className="size-4" />
               {isAdminOrOwner ? t('sendDirectMessage') : t('sendMessageToAdmin')}
@@ -673,6 +736,82 @@ export function NotificationsPage() {
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Admin App Push Broadcast Modal */}
+      <Modal
+        open={broadcastOpen}
+        onClose={() => setBroadcastOpen(false)}
+        title={t('adminBroadcastModalTitle')}
+      >
+        <form onSubmit={handleSendBroadcast} className="space-y-4">
+          <div className="rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs leading-relaxed text-foreground">
+            <p>{t('adminBroadcastSub')}</p>
+            {pushStats && (
+              <p className="mt-1.5 font-semibold text-primary">
+                {t('pushStatsSummary', {
+                  total: pushStats.total,
+                  students: pushStats.students,
+                  staff: pushStats.staff,
+                  publicGuests: pushStats.publicGuests,
+                })}
+              </p>
+            )}
+          </div>
+
+          <Field label={t('pushAudienceLabel')}>
+            <Select
+              value={broadcastAudience}
+              onChange={(e) =>
+                setBroadcastAudience(e.target.value as 'all' | 'students' | 'staff' | 'public')
+              }
+            >
+              <option value="all">{t('pushAudienceAll')}</option>
+              <option value="students">{t('pushAudienceStudents')}</option>
+              <option value="staff">{t('pushAudienceStaff')}</option>
+              <option value="public">{t('pushAudiencePublic')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('pushOpenTargetLabel')}>
+            <Select value={broadcastUrl} onChange={(e) => setBroadcastUrl(e.target.value)}>
+              <option value="/">{t('pushTargetHome')}</option>
+              <option value="/live">{t('navLive')}</option>
+              <option value="/quran">{t('navQuran')}</option>
+              <option value="/nooraniya">{t('navNooraniya')}</option>
+              <option value="/kitab">{t('navKitab')}</option>
+              <option value="/notifications">{t('notifications')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('messageSubject')}>
+            <Input
+              placeholder={t('pushBroadcastTitlePlaceholder')}
+              value={broadcastTitleAm}
+              onChange={(e) => setBroadcastTitleAm(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('messageBody')}>
+            <Textarea
+              required
+              rows={4}
+              placeholder={t('pushBroadcastBodyPlaceholder')}
+              value={broadcastBodyAm}
+              onChange={(e) => setBroadcastBodyAm(e.target.value)}
+            />
+          </Field>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setBroadcastOpen(false)}>
+              {t('cancel')}
+            </Button>
+            <Button type="submit" disabled={busy || !broadcastBodyAm.trim()}>
+              <Send className="size-4" />
+              {t('sendAppPushNowBtn')}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <E2eeVaultModal open={vaultOpen} onClose={() => setVaultOpen(false)} />

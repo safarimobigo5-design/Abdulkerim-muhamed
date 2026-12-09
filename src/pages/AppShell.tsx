@@ -38,7 +38,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AdminSecurityModal } from '../components/AdminSecurityModal.tsx';
 import { E2eeVaultModal } from '../components/E2eeVaultModal.tsx';
-import { PWAInstallButton } from '../components/PWAControls.tsx';
+import { PWAInstallButton, PushAlertsButton } from '../components/PWAControls.tsx';
 import { LanguageSwitch, ROLE_ICONS, cn } from '../components/ui.tsx';
 import { CENTER_LOGO_URL } from '../lib/centerAssets.ts';
 import {
@@ -282,6 +282,7 @@ function ShellInner({ role }: { role: Role }) {
           </span>
         </button>
         <div className="flex flex-wrap items-center gap-2">
+          <PushAlertsButton tone="dark" compact role={role} />
           <PWAInstallButton tone="dark" compact />
           <LanguageSwitch tone="dark" />
         </div>
@@ -328,7 +329,8 @@ function ShellInner({ role }: { role: Role }) {
           <RoleIcon className="size-4" />
           {roleLabel(role)}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <PushAlertsButton tone="dark" compact role={role} />
           <PWAInstallButton tone="dark" compact />
           <button
             type="button"

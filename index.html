@@ -56,8 +56,8 @@
         ]
       }
     </script>
-    <link rel="apple-touch-icon" href="/assets/aistudio/alfalah-logo.png" />
-    <link rel="icon" type="image/png" href="/assets/aistudio/alfalah-logo.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/pwa-192x192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -110,31 +110,6 @@
             window.location.reload();
           });
         }
-        function purgeLegacyServiceWorkers() {
-          if (!('serviceWorker' in navigator) || !navigator.serviceWorker.getRegistrations) return;
-          navigator.serviceWorker
-            .getRegistrations()
-            .then(function (regs) {
-              if (!regs || regs.length === 0) return;
-              var tasks = regs.map(function (r) { return r.unregister(); });
-              if ('caches' in window && caches.keys) {
-                tasks.push(
-                  caches.keys().then(function (keys) {
-                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
-                  })
-                );
-              }
-              Promise.all(tasks).finally(function () {
-                try {
-                  if (window.sessionStorage.getItem('alfewz_sw_killed')) return;
-                  window.sessionStorage.setItem('alfewz_sw_killed', '1');
-                } catch (e) {}
-                window.location.reload();
-              });
-            })
-            .catch(function () {});
-        }
-        purgeLegacyServiceWorkers();
         window.addEventListener('error', function (e) {
           recoverFromStaleCache((e && e.message) || '');
         });

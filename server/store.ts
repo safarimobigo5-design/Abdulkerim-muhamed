@@ -99,6 +99,27 @@ export interface DatabaseState {
   };
   quranBookmarks: Record<string, QuranBookmark>;
   quranStudySchedules: QuranStudentSchedule[];
+  pushConfig?: {
+    vapidPublicKey: string;
+    vapidPrivateKey: string;
+    subject: string;
+  } | null;
+  pushSubscriptions?: PushSubscriptionRecord[];
+}
+
+export interface PushSubscriptionRecord {
+  id: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  user_id?: string | null;
+  role?: Role | null;
+  lang?: 'am' | 'ar' | 'en';
+  created_at: string;
+  updated_at: string;
+  last_sent_at?: string | null;
 }
 
 const ROOT_DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
@@ -1420,6 +1441,8 @@ function ensureStudyCollections(db: DatabaseState): void {
   if (!db.e2eeKeys) db.e2eeKeys = {};
   if (!db.e2eeBackups) db.e2eeBackups = {};
   if (!db.studentLoginLinks) db.studentLoginLinks = [];
+  if (!Array.isArray(db.pushSubscriptions)) db.pushSubscriptions = [];
+  if (db.pushConfig === undefined) db.pushConfig = null;
   if (!db.centerProfile) {
     db.centerProfile = seed.centerProfile;
   } else {
@@ -1662,11 +1685,18 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export type PushNotificationHook = (db: DatabaseState, item: NotificationItem) => void;
+let onPushNotificationHook: PushNotificationHook | null = null;
+
+export function setOnPushNotificationHook(hook: PushNotificationHook | null): void {
+  onPushNotificationHook = hook;
+}
+
 export function pushNotification(
   db: DatabaseState,
   opts: { user_id?: string | null; target_role?: Role | null; title_en: string; title_am: string; link?: string | null }
 ): void {
-  db.notifications.unshift({
+  const item: NotificationItem = {
     id: makeId('not'),
     user_id: opts.user_id ?? null,
     target_role: opts.target_role ?? null,
@@ -1675,5 +1705,15 @@ export function pushNotification(
     link: opts.link ?? null,
     is_read: false,
     created_at: new Date().toISOString(),
-  });
+  };
+  db.notifications.unshift(item);
+  if (db.notifications.length > 600) {
+    db.notifications = db.notifications.slice(0, 500);
+  }
+  try {
+    onPushNotificationHook?.(db, item);
+  } catch {
+    // never fail caller if background push fails
+  }
 }
+
