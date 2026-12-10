@@ -84,32 +84,62 @@ export function normalizeVapidSubject(raw?: string | null): string {
   return DEFAULT_VAPID_SUBJECT;
 }
 
+function normalizeVapidKey(raw?: string | null): string {
+  const cleaned = stripOuterQuotes(raw)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '')
+    .replace(/\s+/g, '');
+  if (!cleaned || /placeholder|your_|my_vapid/i.test(cleaned)) return '';
+  return cleaned;
+}
+
+function isValidVapidKeyPair(publicKey: string, privateKey: string): boolean {
+  if (!publicKey || !privateKey) return false;
+  if (!/^[A-Za-z0-9_-]+$/.test(publicKey) || !/^[A-Za-z0-9_-]+$/.test(privateKey)) {
+    return false;
+  }
+  try {
+    const pubBuf = Buffer.from(publicKey, 'base64url');
+    const privBuf = Buffer.from(privateKey, 'base64url');
+    return pubBuf.length === 65 && privBuf.length === 32;
+  } catch {
+    return false;
+  }
+}
+
 export function ensureVapidConfig(db: DatabaseState = loadDb()): {
   publicKey: string;
   privateKey: string;
   subject: string;
 } {
-  const envPub = stripOuterQuotes(process.env.VAPID_PUBLIC_KEY);
-  const envPriv = stripOuterQuotes(process.env.VAPID_PRIVATE_KEY);
+  const envPub = normalizeVapidKey(process.env.VAPID_PUBLIC_KEY);
+  const envPriv = normalizeVapidKey(process.env.VAPID_PRIVATE_KEY);
   const envSubject = normalizeVapidSubject(process.env.VAPID_SUBJECT);
 
-  let publicKey = envPub;
-  let privateKey = envPriv;
+  let publicKey = isValidVapidKeyPair(envPub, envPriv) ? envPub : '';
+  let privateKey = isValidVapidKeyPair(envPub, envPriv) ? envPriv : '';
   let subject = envSubject;
 
   if (!publicKey || !privateKey) {
-    if (db.pushConfig?.vapidPublicKey && db.pushConfig?.vapidPrivateKey) {
-      publicKey = stripOuterQuotes(db.pushConfig.vapidPublicKey);
-      privateKey = stripOuterQuotes(db.pushConfig.vapidPrivateKey);
-      subject = normalizeVapidSubject(db.pushConfig.subject || envSubject);
-      if (db.pushConfig.subject !== subject) {
-        db.pushConfig.subject = subject;
+    const storedPub = normalizeVapidKey(db.pushConfig?.vapidPublicKey);
+    const storedPriv = normalizeVapidKey(db.pushConfig?.vapidPrivateKey);
+    if (isValidVapidKeyPair(storedPub, storedPriv)) {
+      publicKey = storedPub;
+      privateKey = storedPriv;
+      subject = normalizeVapidSubject(db.pushConfig?.subject || envSubject);
+      if (
+        db.pushConfig?.vapidPublicKey !== publicKey ||
+        db.pushConfig?.vapidPrivateKey !== privateKey ||
+        db.pushConfig?.subject !== subject
+      ) {
+        db.pushConfig = { vapidPublicKey: publicKey, vapidPrivateKey: privateKey, subject };
         saveDb();
       }
     } else {
       const keys = webpush.generateVAPIDKeys();
-      publicKey = keys.publicKey;
-      privateKey = keys.privateKey;
+      publicKey = normalizeVapidKey(keys.publicKey);
+      privateKey = normalizeVapidKey(keys.privateKey);
       subject = envSubject;
       db.pushConfig = {
         vapidPublicKey: publicKey,
@@ -125,25 +155,19 @@ export function ensureVapidConfig(db: DatabaseState = loadDb()): {
     try {
       webpush.setVapidDetails(subject, publicKey, privateKey);
       configuredSignature = sig;
-    } catch (err) {
-      console.warn('[push] Invalid VAPID details detected; regenerating clean fallback config:', err);
+    } catch {
       subject = DEFAULT_VAPID_SUBJECT;
-      try {
-        webpush.setVapidDetails(subject, publicKey, privateKey);
-        configuredSignature = `${subject}:${publicKey}:${privateKey.slice(0, 8)}`;
-      } catch {
-        const keys = webpush.generateVAPIDKeys();
-        publicKey = keys.publicKey;
-        privateKey = keys.privateKey;
-        db.pushConfig = {
-          vapidPublicKey: publicKey,
-          vapidPrivateKey: privateKey,
-          subject,
-        };
-        saveDb();
-        webpush.setVapidDetails(subject, publicKey, privateKey);
-        configuredSignature = `${subject}:${publicKey}:${privateKey.slice(0, 8)}`;
-      }
+      const keys = webpush.generateVAPIDKeys();
+      publicKey = normalizeVapidKey(keys.publicKey);
+      privateKey = normalizeVapidKey(keys.privateKey);
+      db.pushConfig = {
+        vapidPublicKey: publicKey,
+        vapidPrivateKey: privateKey,
+        subject,
+      };
+      saveDb();
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+      configuredSignature = `${subject}:${publicKey}:${privateKey.slice(0, 8)}`;
     }
   }
 

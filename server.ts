@@ -20,6 +20,7 @@ import {
   startLiveTranscriptionSession,
   verifyNooraniyaRecitationAudio,
   verifyQuranRecitationAudio,
+  warmInitialNooraniyaLessonsOnIdle,
   type CoachPresetKind,
   type CoachVoiceId,
   type LiveTranscriptionHandle,
@@ -7759,6 +7760,7 @@ async function startServer() {
       'over3',
       'nooraniya_rule',
       'nooraniya_skipped',
+      'completed_next',
       'studio_promo',
     ];
     const kind: CoachPresetKind = (validKinds as string[]).includes(rawKind)
@@ -7824,6 +7826,7 @@ async function startServer() {
       expectedTajweed?: string;
       ayahNumber?: number;
       followingAyahs?: Array<{ numberInSurah?: number; textClean?: string }>;
+      isInProgress?: boolean;
       lang?: string;
     };
     const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
@@ -7860,6 +7863,7 @@ async function startServer() {
         expectedTajweed,
         ayahNumber,
         followingAyahs,
+        isInProgress: Boolean(body.isInProgress),
         lang,
       });
       res.json(result);
@@ -7895,7 +7899,8 @@ async function startServer() {
         ? rawVoice
         : 'Charon';
     const mode: NooraniyaTimingMode = parseNooraniyaTimingMode(req.query.mode);
-    const priority = req.query.prewarm === '1' ? 'low' : 'high';
+    const isPrewarmReq = req.query.prewarm === '1' || req.headers['x-nooraniya-prewarm'] === '1';
+    const priority = isPrewarmReq ? 'low' : 'high';
     if (!text) {
       res.status(400).json({ error: 'text query param required' });
       return;
@@ -9725,6 +9730,7 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
 
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${port}`);
+    warmInitialNooraniyaLessonsOnIdle();
   });
 }
 

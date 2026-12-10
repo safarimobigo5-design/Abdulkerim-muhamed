@@ -10,6 +10,7 @@ import {
   type GenerateContentResponse,
   type LiveServerMessage,
 } from '@google/genai';
+import { NOORANIYA_LESSONS, type NooraniyaItem } from '../src/data/nooraniyaLessons.ts';
 import { SAFINAT_CHAPTERS } from '../src/data/safinatChapters.ts';
 import type { AiCheckResult, CaseNote, CasePriority, StudentCase } from '../src/shared/types.ts';
 
@@ -117,7 +118,8 @@ function cleanNooraniyaWavBase64(
     samples[i] = buf.readInt16LE(dataStart + i * 2);
   }
 
-  const activeThreshold = 240;
+  // Low active threshold (85) preserves breathy unvoiced Arabic consonants (ث, ح, ف, ه, س) smoothly
+  const activeThreshold = 85;
   let firstActive = -1;
   let lastActive = -1;
   for (let i = 0; i < totalSamples; i += 1) {
@@ -135,17 +137,17 @@ function cleanNooraniyaWavBase64(
     };
   }
 
-  const leadPad = Math.round(sampleRate * 0.015);
-  const tailPad = Math.round(sampleRate * 0.045);
+  const leadPad = Math.round(sampleRate * 0.035);
+  const tailPad = Math.round(sampleRate * 0.085);
   const sliceStart = Math.max(0, firstActive - leadPad);
   const sliceEnd = Math.min(totalSamples - 1, lastActive + tailPad);
 
-  // Frame-based RMS gap clamping (10ms frames) prevents harsh mid-waveform sample clicks
+  // Only collapse unusually long internal pauses (>520ms) cleanly down to 240ms so syllables never stutter
   const frameLen = Math.max(64, Math.round(sampleRate * 0.01));
-  const maxGapSamples = Math.round(sampleRate * ((opts.maxGapMs ?? 190) / 1000));
-  const keepGapSamples = Math.round(sampleRate * ((opts.keepGapMs ?? 110) / 1000));
-  const maxSilentFrames = Math.max(12, Math.floor(maxGapSamples / frameLen));
-  const keepSilentFrames = Math.max(5, Math.floor(keepGapSamples / frameLen));
+  const maxGapSamples = Math.round(sampleRate * (Math.max(520, opts.maxGapMs ?? 520) / 1000));
+  const keepGapSamples = Math.round(sampleRate * (Math.max(220, opts.keepGapMs ?? 240) / 1000));
+  const maxSilentFrames = Math.max(40, Math.floor(maxGapSamples / frameLen));
+  const keepSilentFrames = Math.max(16, Math.floor(keepGapSamples / frameLen));
 
   const sliceLen = sliceEnd - sliceStart + 1;
   const totalFrames = Math.ceil(sliceLen / frameLen);
@@ -161,11 +163,11 @@ function cleanNooraniyaWavBase64(
       sumSq += a * a;
     }
     const rms = Math.sqrt(sumSq / Math.max(1, fEnd - fStart));
-    frameSilent[f] = rms < 135 && peak < 290;
+    frameSilent[f] = rms < 65 && peak < 140;
   }
 
   const outChunks: Int16Array[] = [];
-  const xfadeLen = Math.min(Math.round(sampleRate * 0.008), Math.floor(frameLen * 0.8));
+  const xfadeLen = Math.min(Math.round(sampleRate * 0.015), Math.floor(frameLen * 1.5));
   let fIdx = 0;
   while (fIdx < totalFrames) {
     if (!frameSilent[fIdx]) {
@@ -185,8 +187,8 @@ function cleanNooraniyaWavBase64(
       const eOff = Math.min(sliceEnd + 1, sliceStart + fIdx * frameLen);
       outChunks.push(samples.slice(sOff, eOff));
     } else {
-      const headKeep = Math.max(1, Math.floor(keepSilentFrames / 2));
-      const tailKeep = Math.max(1, keepSilentFrames - headKeep);
+      const headKeep = Math.max(4, Math.floor(keepSilentFrames / 2));
+      const tailKeep = Math.max(4, keepSilentFrames - headKeep);
       const headStart = sliceStart + silentStart * frameLen;
       const headEnd = Math.min(sliceEnd + 1, headStart + headKeep * frameLen);
       const headSeg = samples.slice(headStart, headEnd);
@@ -216,8 +218,8 @@ function cleanNooraniyaWavBase64(
     writePos += chunk.length;
   }
 
-  const fadeInSamples = Math.min(Math.round(sampleRate * 0.006), Math.floor(trimmed.length / 4));
-  const fadeOutSamples = Math.min(Math.round(sampleRate * 0.012), Math.floor(trimmed.length / 4));
+  const fadeInSamples = Math.min(Math.round(sampleRate * 0.008), Math.floor(trimmed.length / 6));
+  const fadeOutSamples = Math.min(Math.round(sampleRate * 0.014), Math.floor(trimmed.length / 6));
   for (let i = 0; i < fadeInSamples; i += 1) {
     trimmed[i] = Math.round(trimmed[i] * (i / Math.max(1, fadeInSamples)));
   }
@@ -517,7 +519,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 }
 
 interface ModelAttempt {
-  model: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen';
+  model: 'gemini-3.5-flash-lite' | 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen';
   thinkingLevel: ThinkingLevel;
   timeoutMs: number;
   delayBeforeMs?: number;
@@ -740,6 +742,7 @@ export async function askSafinatAssistant(opts: {
   coursesSummary?: string;
   centerAbout?: string;
 }): Promise<SafinatAssistantResponse> {
+  lastUserAiActivityAt = Date.now();
   const ai = getAiClient();
   const cleanQ = opts.question.trim().slice(0, 1200);
   const langInstruction =
@@ -761,7 +764,7 @@ export async function askSafinatAssistant(opts: {
 
   const cacheKey =
     recentHistory.length === 0
-      ? `${opts.language || 'auto'}|${opts.chapterId || 'all'}|${cleanQ.toLowerCase().replace(/\s+/g, ' ')}`
+      ? `v2|${opts.language || 'auto'}|${opts.chapterId || 'all'}|${cleanQ.toLowerCase().replace(/\s+/g, ' ')}`
       : null;
 
   if (cacheKey) {
@@ -801,19 +804,23 @@ export async function askSafinatAssistant(opts: {
       const response = await generateWithFallback(
         ai,
         [
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 18_000 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 28_000 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 28_000, delayBeforeMs: 300 },
           { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 22_000, delayBeforeMs: 200 },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 18_000, delayBeforeMs: 400 },
         ],
         () => ({
           contents: promptParts,
           config: {
             systemInstruction:
-              `You are the Al-Falah Center & Safinat al-Naja AI Assistant (የአል-ፈላህ ማዕከል እና የሰፊነቱ አነ-ነጃ ኪታብ ረዳት). ` +
-              `Answer accurately on Shafi'i Fiqh from Safinat al-Naja and Al-Falah Center courses/registration. ` +
-              `${langInstruction} ` +
-              `Cite 1-3 matching chapterId and sectionId values from the reference below when relevant (empty citedChapters if purely logistics). ` +
-              `Keep answer clear and concise (2-5 sentences or compact bullet points) and provide 2 short follow-up questions.\n\n` +
+              `You are the official AI Assistant for Al-Falah Quran and Islamic Knowledge Center (አል-ፈላህ የቁርዓን እና የኢስላማዊ እውቀት ማዕከል). ` +
+              `Your role is to help students understand the Islamic jurisprudence (Fiqh) text "Safinat al-Najah" (ሰፊነቱ አነ-ነጃ) and answer questions about the center's courses and registration.\n\n` +
+              `Follow these 5 strict rules:\n` +
+              `1. Language & Tone: ${langInstruction} Keep your tone respectful, encouraging, clear, and polite (using Islamic greetings like Assalamu Alaikum / አሰላሙ ዓለይኩም / السلام عليكم when appropriate). When writing Amharic, strictly use clean Ethiopian Ge'ez script only (never mix unrelated foreign glyphs).\n` +
+              `2. Source Grounding (Fiqh): When answering questions about Wudu, Salah, Fasting, Zakat, or Hajj, base your answers strictly on the Shafi'i Fiqh rulings found in "Safinat al-Najah" (ሰፊነቱ አነ-ነጃ). Always cite the specific chapter (ምዕራፍ) from the book in your text answer AND populate citedChapters with matching chapterId/sectionId values from the reference below (empty citedChapters if purely about center registration/courses).\n` +
+              `3. Safety & Religious Accuracy: Never issue personal fatwas on complex or sensitive contemporary issues outside the scope of Safinat al-Najah. If a question goes beyond the book, politely advise the student to consult one of Al-Falah Center's qualified Ustazs directly.\n` +
+              `4. Audio & Learning Connection: After explaining any ruling from Safinat al-Najah, always remind the student that they can listen to Ustaz Ahmed Umar's detailed audio lesson for that specific chapter directly on the website.\n` +
+              `5. Academy Info & Registration: If asked about courses, programs, fees, or joining the center, mention Quran Hifz (1-on-1), Tajwid with live correction, Arabic Grammar (Nahw & Sarf), and Kitab studies; always highlight that new students can start with a Free Trial Class (0 ETB) before enrolling in monthly plans (1,200 - 1,500 ETB/month); and share the contact number 0971307180 and Telegram @alfelahacadamy for further support.\n\n` +
+              `Also return 2 helpful follow-up questions in followUps.\n\n` +
               groundingContext,
             responseMimeType: 'application/json',
             responseSchema: {
@@ -861,11 +868,14 @@ export async function askSafinatAssistant(opts: {
             }))
         : [];
 
+      const stripStrayGlyphs = (text: string) =>
+        text.replace(/[\u0900-\u0DFF]+/g, '').replace(/[ \t]{2,}/g, ' ').trim();
+
       const result: SafinatAssistantResponse = {
-        answer: String(parsed.answer || '').trim(),
+        answer: stripStrayGlyphs(String(parsed.answer || '')),
         citedChapters,
         followUps: Array.isArray(parsed.followUps)
-          ? parsed.followUps.map((f) => String(f)).filter(Boolean).slice(0, 3)
+          ? parsed.followUps.map((f) => stripStrayGlyphs(String(f))).filter(Boolean).slice(0, 3)
           : [],
       };
 
@@ -1122,38 +1132,44 @@ export type CoachPresetKind =
   | 'over3'
   | 'nooraniya_rule'
   | 'nooraniya_skipped'
+  | 'completed_next'
   | 'studio_promo';
 
 export const COACH_PRESET_SCRIPTS: Record<CoachPresetKind, Record<'am' | 'ar' | 'en', string>> = {
   ayah_skipped: {
-    am: 'አቁም! የቁርዓን አንቀጽ ዘለዋል።',
-    ar: 'توقف! لقد تخطيت آية.',
-    en: 'Stop! You skipped an Ayah.',
+    am: 'አሁን ትንሽ ማስተካከያ ብቻ — ይህን አንቀጽ ሳናልፍ አብረን እንቅራው።',
+    ar: 'تعديل بسيط فقط الآن — لنقرأ هذه الآية معاً دون أن نتجاوزها.',
+    en: 'Just a small adjustment now — let us read this Ayah together without skipping.',
   },
   phrase_skipped: {
-    am: 'አቁም! ከአንቀጹ ውስጥ ቃላት ዘለዋል።',
-    ar: 'توقف! لقد تخطيت كلمات من الآية.',
-    en: 'Stop! You skipped words inside the Ayah.',
+    am: 'አሁን ትንሽ ማስተካከያ ብቻ — እዚች ጋር ያለችውን ቃል አብረን እንበላት።',
+    ar: 'تعديل بسيط فقط الآن — لنقرأ هذه الكلمات معاً لتكتمل الآية.',
+    en: 'Just a small adjustment now — let us read this phrase together.',
   },
   tajweed: {
-    am: 'አቁም! የተጅዊድ ህግ ተጥሷል።',
-    ar: 'توقف! خالفت حكم التجويد.',
-    en: 'Stop! Tajweed rule violated.',
+    am: 'አሁን ትንሽ ማስተካከያ ብቻ — የዚህችን ቦታ ተጅዊድ አብረን እናስተካክል።',
+    ar: 'تعديل بسيط فقط الآن — لنجوّد هذا الموضع معاً برفق.',
+    en: 'Just a small adjustment now — let us softly polish this Tajweed together.',
   },
   over3: {
-    am: 'አቁም! ከሦስት በላይ ስህተት አለ።',
-    ar: 'توقف! تجاوزت ثلاثة أخطاء.',
-    en: 'Stop! More than three mistakes detected.',
+    am: 'አሁን ትንሽ ማስተካከያ ብቻ — ትክክለኛውን አዳምጠን አብረን እንቀጥል።',
+    ar: 'تعديل بسيط فقط الآن — لنستمع للتلاوة الصحيحة ثم نواصل معاً.',
+    en: 'Just a small adjustment now — let us hear the right recitation and continue.',
   },
   nooraniya_rule: {
-    am: 'አቁም! የአነባበብ ህግ ተጥሷል።',
-    ar: 'توقف! خطأ في النطق.',
-    en: 'Stop! Pronunciation rule mistake.',
+    am: 'አሁን ትንሽ ማስተካከያ ብቻ — የዚህችን ፊደል ድምጽ አብረን እናስተካክል።',
+    ar: 'تعديل بسيط فقط الآن — لنضبط معاً نطق هذا الحرف برفق.',
+    en: 'Just a small adjustment now — let us gently adjust this letter together.',
   },
   nooraniya_skipped: {
-    am: 'አቁም! የትምህርት ሳጥን ዘለዋል።',
-    ar: 'توقف! لقد تخطيت خانة الدرس.',
-    en: 'Stop! You skipped a lesson box.',
+    am: 'አሁን ትንሽ ማስተካከያ ብቻ — ከዚችው ሳጥን አብረን እንቀጥል።',
+    ar: 'تعديل بسيط فقط الآن — لنكمل معاً من هذه الخانة.',
+    en: 'Just a small adjustment now — let us continue gently from this box.',
+  },
+  completed_next: {
+    am: 'በሚገባ ልምምድዎን ጨርሰዋል! ወደ ቀጣዩ ይሸጋገሩ፣ ቀጣዩን ይለማመዱ።',
+    ar: 'ما شاء الله، أتممت تدريبك بنجاح! انتقل الآن وتدرّب على التالي.',
+    en: 'You completed your practice well! Please move on and practice the next one.',
   },
   studio_promo: {
     am: 'አሰላም አለይኩም ወራህመቱላሂ ወበረካቱሁ። ይህ አልፈላህ ስቱዲዮ የቁርአን ማዕከል እና አካዳሚ ነው። ቁርአን ባለበት ሆኖ ለመማር አልፈላህ ስቱዲዮን ምርጫዎ ያድርጉ። በአካል እና በኦንላይን፣ በመረጡት ሰዓት በሚመችዎት ኡስታዝ — ካልተመችዎት ሰዓቱን መቀየር፣ ካልተመችዎት ኡስታዙን መቀየር በአልፈላህ የቁርአን አካዳሚ ይቻላል። ዘወትር ጁምዓ ምሽት 3 ሰዓት ተኩል የአልፈላህ ስቱዲዮ ቀጥታ ስርጭትን ይከታተሉ፤ የተጅዊድ ትምህርቶች፣ የተጅዊድ ጥያቄ እና መልስ፣ የተጅዊድ ውድድሮች እና የተጅዊድ ፈተናዎች ሁልጊዜ ጁምዓ ምሽት 3 ሰዓት ተኩል ይጠብቅዎታል። አልፈላህ ሁሌም ለእውቀት እና ለለውጥ! አልፈላህ ስቱዲዮን ብቸኛ ምርጫዎ ያድርጉ።',
@@ -1218,7 +1234,7 @@ export async function generateQuranCoachSpeech(opts: {
       ? opts.voice
       : 'Charon';
 
-  const cacheKey = `${voice}|${opts.lang}|${cleanText}`;
+  const cacheKey = `v3|${voice}|${opts.lang}|${cleanText}`;
   const cached = coachTtsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { audioBase64: cached.audioBase64, mimeType: cached.mimeType };
@@ -1241,10 +1257,10 @@ export async function generateQuranCoachSpeech(opts: {
 
   const styleHint =
     opts.lang === 'ar'
-      ? 'Studio-clear, dignified, authoritative male Quran teacher (Ustaz) speaking crisp, articulate Modern Standard Arabic with broadcast clarity.'
+      ? 'Warm, smiling, gentle, and encouraging male Quran teacher (Ustaz) speaking softly and upliftingly in clear Modern Standard Arabic so the student loves practicing and wants to keep going.'
       : opts.lang === 'en'
-        ? 'Studio-clear, calm, authoritative male Quran instructor speaking crisp, well-paced English.'
-        : 'Studio-clear, calm, authoritative Ethiopian male Ustaz and broadcaster speaking pure, unhurried, crisp Amharic.';
+        ? 'Warm, patient, smiling, uplifting male Quran mentor speaking gently and encouragingly in clear English that makes the student feel cared for and excited to continue.'
+        : 'Warm, affectionate, gentle, and encouraging Ethiopian male Ustaz speaking softly and cheerfully in natural Amharic with uplifting warmth that makes the student enjoy practicing longer.';
 
   const task = (async () => {
     const ttsAi = getLiveAiClient();
@@ -1309,9 +1325,9 @@ export async function generateQuranCoachSpeech(opts: {
           voice,
           timeoutMs: cleanText.length > 200 ? 22_000 : 12_000,
           systemInstruction:
-            `You are a crisp, professional male Quran teacher (Ustaz) and broadcaster. Speak ONLY the exact text provided by the user word-for-word in ${
+            `You are a warm, kind, uplifting male Quran mentor (Ustaz) whose voice makes students smile and stay motivated. Speak ONLY the exact text provided by the user word-for-word in ${
               opts.lang === 'ar' ? 'Arabic' : opts.lang === 'en' ? 'English' : 'Ethiopian Amharic'
-            }, with clear warm studio articulation and zero extra commentary.`,
+            }, with gentle studio warmth and zero extra commentary.`,
         });
       } else {
         throw lastError ?? new Error('AI_EMPTY_RESPONSE');
@@ -1413,6 +1429,7 @@ export async function verifyQuranRecitationAudio(opts: {
   expectedTajweed?: string;
   ayahNumber?: number;
   followingAyahs?: Array<{ numberInSurah: number; textClean: string }>;
+  isInProgress?: boolean;
   lang: 'am' | 'ar' | 'en';
 }): Promise<RecitationCheckResult> {
   const ai = getAiClient();
@@ -1428,18 +1445,26 @@ export async function verifyQuranRecitationAudio(opts: {
 
   const followingSection =
     Array.isArray(opts.followingAyahs) && opts.followingAyahs.length > 0
-      ? `\nSubsequent Ayahs on this page in STRICT SEQUENTIAL ORDER (if the student continues reciting past Ayah #${opts.ayahNumber ?? '?'}, they MUST recite these one by one in exact order without skipping even 1 Ayah or omitting any phrase):\n` +
+      ? `\nSubsequent Ayahs on this page in STRICT SEQUENTIAL ORDER (if the student continues reciting past Ayah #${opts.ayahNumber ?? '?'}, they MUST recite these one by one in exact order without skipping even 1 Ayah or omitting any middle phrase before speaking a later phrase):\n` +
         opts.followingAyahs
           .slice(0, 20)
           .map((a) => `- Ayah #${a.numberInSurah}: ${a.textClean}`)
           .join('\n')
       : '';
 
+  const partialGuardNote = opts.isInProgress
+    ? `\nLIVE IN-PROGRESS RULE: The student is STILL RECITING live right now and may simply be partway through Ayah #${opts.ayahNumber ?? 1}. Do NOT mark ayahSkipped=true just because they haven't reached the end of Ayah #${opts.ayahNumber ?? 1} yet! Only set ayahSkipped=true if they actually jumped past earlier words/Ayahs into a LATER word or LATER Ayah.`
+    : '';
+
   try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents: {
+    let response: GenerateContentResponse | null = null;
+    let lastVerifyErr: unknown;
+    for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'] as const) {
+      try {
+        response = await withTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents: {
           parts: [
             {
               inlineData: {
@@ -1452,34 +1477,22 @@ export async function verifyQuranRecitationAudio(opts: {
                 `Starting Expected Quran Ayah${opts.ayahNumber ? ` #${opts.ayahNumber}` : ''} (Arabic):\n${opts.expectedArabic}` +
                 tajweedPromptSection +
                 followingSection +
+                partialGuardNote +
                 `\n\nEvaluate the student's audio recitation strictly for ALL of:\n` +
-                `1) Strict Sequential Ayah Continuity & Skip Check: Track every Ayah recited in the audio from Ayah #${opts.ayahNumber ?? 1} forward. ` +
-                `If the student skips Ayah #${opts.ayahNumber ?? 1}, OR completes Ayah #${opts.ayahNumber ?? 1} (and possibly #${(opts.ayahNumber ?? 1) + 1}) and then skips even ONE subsequent Ayah (for example reciting Ayah 1 -> Ayah 2 -> Ayah 5 skips [3, 4], or reciting Ayah 5 -> Ayah 7 skips [6]), ` +
-                `OR omits a multi-word phrase inside an Ayah (for example jumping from 'أنعمت عليهم' straight to 'ولا الضالين' while omitting 'غير المغضوب عليهم'), ` +
-                `OR jumps to a completely different Surah/verse, you MUST immediately set ayahSkipped=true!\n` +
+                `1) Sequential Ayah Continuity & Skip Check: Track every Ayah recited in the audio from Ayah #${opts.ayahNumber ?? 1} forward. ` +
+                `If the student skips Ayah #${opts.ayahNumber ?? 1}, OR completes Ayah #${opts.ayahNumber ?? 1} and then skips a subsequent Ayah before reciting a later Ayah, OR skips a middle phrase and jumps to a later phrase inside an Ayah, OR jumps to a different Surah/verse, set ayahSkipped=true!\n` +
                 `2) Tajweed rule adherence (Madd elongation lengths 2/4-5/6 beats, Ghunnah 2-beat nasalization, Qalqalah bounce, Ikhfa, Iqlab, Idgham, silent Hamzat Wasl / Lam Shamsiyyah).\n` +
-                `3) Word accuracy: catch any wrong words, missing words, or letter/vowel errors.`,
+                `3) Word accuracy: catch wrong words or vowel errors.`,
             },
           ],
         },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction:
-            `You are a strict, caring Quran Tajweed teacher (Ustaz) who stops students IMMEDIATELY whenever they skip even 1 Ayah, skip a phrase inside an Ayah, or break a Tajweed rule. ` +
-            `STRICT LANGUAGE RULE: Write ALL explanatory text in violatedTajweedRules and feedback ONLY in ${langLabel}. Do NOT use any other language for feedback (except short quoted Arabic Ayah/phrase words when telling them what they should recite). ` +
-            `CRITICAL SEQUENTIAL SKIP RULE: Do NOT allow skipping ANY Ayah anywhere in the audio! Even if the student recited the first Ayah(s) correctly, if they then skip 1 or more subsequent Ayahs (e.g. Ayah 1 -> 2 -> 5 skips 3 and 4) OR skip a phrase inside an Ayah (e.g. omitting 'غير المغضوب عليهم'), you MUST set ayahSkipped=true, put EVERY skipped Ayah number in skippedAyahNumbers in ascending order, set jumpedToAyahNumber to the Ayah they jumped to (or 0 if intra-Ayah/unknown), list any omitted Arabic words/phrase in mistakeWords, and in feedback tell them clearly in ${langLabel} what was skipped AND quote the exact Arabic Ayah or phrase they MUST recite now. ` +
-            `Return strict JSON with: ` +
-            `matched (boolean, true ONLY if words AND Tajweed are accurate and NO Ayah or phrase was skipped), ` +
-            `hasMistake (boolean), ` +
-            `tajweedViolated (boolean), ` +
-            `violatedTajweedRules (array of specific violated Tajweed rules written strictly in ${langLabel}), ` +
-            `ayahSkipped (boolean), ` +
-            `skippedAyahNumbers (array of integer Ayah numbers skipped), ` +
-            `jumpedToAyahNumber (integer Ayah number they recited instead, or 0 if not applicable), ` +
-            `transcribedArabic (what the student actually recited in Arabic), ` +
-            `mistakeCountEstimate (integer 0..10), ` +
-            `mistakeWords (array of mismatched or skipped Arabic words/phrases), ` +
-            `and feedback (1-2 clear sentences strictly in ${langLabel} explaining the mistake/skip and quoting the exact Arabic Ayah or phrase they must say now).`,
+            `You are a very warm, gentle, easy-to-talk-to Quran Tajweed teacher whose simple words make students love practicing. Be accurate so no missed Ayah or Tajweed slip goes unnoticed, yet use VERY SIMPLE, SHORT, EVERYDAY WORDS ONLY — NEVER say "Stop!", "STOP!", "አቁም!", "توقف!", "ይበርቱ", or formal heavy expressions. When an adjustment is needed in Amharic, start gently with "አሁን ትንሽ ማስተካከያ ብቻ..." (in English "Just a small adjustment now...", in Arabic "تعديل بسيط فقط الآن..."). When the student recites accurately (matched=true), praise them simply like "በሚገባ ልምምድዎን ጨርሰዋል! ወደ ቀጣዩ ይሸጋገሩ፣ ቀጣዩን ይለማመዱ።" (or matching simple AR/EN). ` +
+            `STRICT LANGUAGE RULE: Write ALL text in violatedTajweedRules and feedback ONLY in ${langLabel}. ` +
+            `CRITICAL PARTIAL-AYAH GUARD: ${opts.isInProgress ? 'The student is currently mid-recitation live. Never punish an incomplete ending as a skip while they are still reading Ayah #' + (opts.ayahNumber ?? 1) + ' in order!' : 'Check full completion accurately.'} ` +
+            `Return strict JSON with: matched, hasMistake, tajweedViolated, violatedTajweedRules, ayahSkipped, skippedAyahNumbers, jumpedToAyahNumber, transcribedArabic, mistakeCountEstimate, mistakeWords, and feedback (1 short, simple sentence in ${langLabel}).`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1520,9 +1533,16 @@ export async function verifyQuranRecitationAudio(opts: {
             ],
           },
         },
-      }),
-      24_000
-    );
+          }),
+          24_000
+        );
+        if (response.text?.trim()) break;
+      } catch (err) {
+        lastVerifyErr = err;
+        if (!isTransientAiError(err)) throw err;
+      }
+    }
+    if (!response) throw lastVerifyErr ?? new Error('AI_BUSY');
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<RecitationCheckResult>;
     const violatedTajweedRules = Array.isArray(parsed.violatedTajweedRules)
@@ -1599,6 +1619,7 @@ export function parseNooraniyaTimingMode(raw: unknown): NooraniyaTimingMode {
 function getNooraniyaTimingSpec(mode: NooraniyaTimingMode, text: string): {
   style: string;
   liveInstruction: string;
+  minExpectedSec: number;
   maxExpectedSec: number;
   maxGapMs: number;
   keepGapMs: number;
@@ -1608,70 +1629,77 @@ function getNooraniyaTimingSpec(mode: NooraniyaTimingMode, text: string): {
     case 'harakah':
       return {
         style:
-          'Spoken Standard Arabic announcer: read the short syllables briskly and cleanly in 1 short beat each (~0.25s per syllable) at normal speaking speed. Zero singing, chanting, or vowel stretching.',
+          'Spoken Standard Arabic announcer: read each short syllable briskly and distinctly once (~0.3s per syllable) at normal speaking speed without skipping any syllable, singing, or stretching vowels.',
         liveInstruction:
-          'You are a brisk Standard Arabic speaker. Pronounce each short syllable crisply in 1 short beat at normal speech pace with zero singing or vowel elongation. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(2.6, 0.8 + words * 0.38),
+          'You are a brisk Standard Arabic speaker. Pronounce each short syllable crisply once in order at normal speech pace with zero singing, repetition, or vowel elongation. Speak only the Arabic text.',
+        minExpectedSec: words >= 2 ? Math.min(1.25, 0.3 + words * 0.28) : 0.32,
+        maxExpectedSec: words >= 2 ? Math.min(3.1, 0.9 + words * 0.65) : 1.75,
         maxGapMs: 180,
         keepGapMs: 100,
       };
     case 'madd2':
       return {
         style:
-          'Spoken Standard Arabic announcer: read once crisply at normal speaking speed with a light natural 2-count long vowel and zero singing or chanting.',
+          'Spoken Standard Arabic announcer: read once crisply at normal speaking speed with a clean 2-count long vowel on every syllable and zero singing or chanting.',
         liveInstruction:
-          'You are a Standard Arabic speaker. Read once crisply at normal conversational speed without singing or over-stretching the vowel. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(2.5, 0.85 + words * 0.44),
+          'You are a Standard Arabic speaker. Read once crisply at normal conversational speed without singing, repeating, or over-stretching the vowel. Speak only the Arabic text.',
+        minExpectedSec: words >= 2 ? Math.min(1.45, 0.32 + words * 0.34) : 0.36,
+        maxExpectedSec: words >= 2 ? Math.min(3.5, 0.95 + words * 0.72) : 1.9,
         maxGapMs: 180,
         keepGapMs: 100,
       };
     case 'madd6':
       return {
         style:
-          'Clear Classical Arabic teacher: pronounce Huruf Muqattaat with a clean, steady ~2-second hold on stretched letters once without singing or dragging past 2.5 seconds.',
+          'Clear Classical Arabic speaker: read at a steady, natural teaching pace with a concise 1-second Madd emphasis, finishing cleanly in 2 to 3.5 seconds without melodic chanting or trailing elongation.',
         liveInstruction:
-          'You are a Classical Arabic teacher. Pronounce Huruf Muqattaat cleanly once with a measured ~2-second hold per stretched letter without singing past 2.5 seconds. Speak only the Arabic text.',
-        maxExpectedSec: words >= 2 ? Math.min(5.2, 1.4 + words * 1.25) : 2.9,
+          'You are a Classical Arabic teacher. Pronounce the Arabic text once cleanly at steady pace with a concise 1-second Madd hold, finishing under 3.8 seconds without chanting or repeating. Speak only the Arabic text.',
+        minExpectedSec: words >= 2 ? Math.min(2.0, 0.55 + words * 0.4) : 0.7,
+        maxExpectedSec: words >= 2 ? Math.min(4.8, 1.3 + words * 0.85) : 3.0,
         maxGapMs: 210,
         keepGapMs: 120,
       };
     case 'sukoon':
       return {
         style:
-          'Spoken Standard Arabic announcer: pronounce Sukoon and Qalqalah examples crisply at normal speaking pace with 1-beat short vowels and zero singing or vowel dragging.',
+          'Spoken Standard Arabic announcer: pronounce Sukoon and Qalqalah examples crisply once in order at normal speaking pace with 1-beat short vowels and zero singing or vowel dragging.',
         liveInstruction:
-          'You are a Standard Arabic speaker. Pronounce the Sukoon/Qalqalah Arabic words crisply at natural speech pace without stretching preceding vowels or singing. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(3.0, 0.85 + words * 0.46),
+          'You are a Standard Arabic speaker. Pronounce the Sukoon/Qalqalah Arabic examples crisply once without repeating, stretching vowels, or singing. Speak only the Arabic text.',
+        minExpectedSec: words >= 2 ? Math.min(1.45, 0.32 + words * 0.3) : 0.34,
+        maxExpectedSec: words >= 2 ? Math.min(3.3, 0.9 + words * 0.65) : 1.95,
         maxGapMs: 180,
         keepGapMs: 100,
       };
     case 'shaddah':
       return {
         style:
-          'Spoken Standard Arabic announcer: articulate the doubled consonant cleanly at normal speaking speed (brief 2-beat Ghunnah only on doubled Noon/Meem) with zero singing or extra vowel stretch.',
+          'Spoken Standard Arabic announcer: articulate the doubled consonant cleanly once at normal speaking speed (brief 2-beat Ghunnah only on doubled Noon/Meem) with zero singing, repetition, or extra vowel stretch.',
         liveInstruction:
-          'You are a Standard Arabic speaker. Pronounce the Shaddah cleanly at normal speech speed without singing or extra vowel dragging. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(3.2, 0.9 + words * 0.5),
+          'You are a Standard Arabic speaker. Pronounce the Shaddah cleanly once at normal speech speed without singing, repeating, or extra vowel dragging. Speak only the Arabic text.',
+        minExpectedSec: words >= 2 ? Math.min(1.5, 0.36 + words * 0.32) : 0.38,
+        maxExpectedSec: words >= 2 ? Math.min(3.6, 1.0 + words * 0.7) : 2.15,
         maxGapMs: 190,
         keepGapMs: 110,
       };
     case 'tajweed':
       return {
         style:
-          'Clear, steady Classical Arabic teacher pronouncing each Quranic phrase cleanly and concisely at natural speaking speed without singing or dragging pausal endings.',
+          'Clear, steady Classical Arabic teacher pronouncing the Quranic phrase ONCE cleanly and concisely at natural speaking speed without repeating, singing, or dragging pausal endings.',
         liveInstruction:
-          'You are a Classical Arabic teacher. Read the Quranic phrase concisely at natural speech speed without singing or over-dragging pausal endings. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(6.2, 1.1 + words * 0.72),
+          'You are a Classical Arabic teacher. Read the Quranic phrase once concisely at natural speech speed without repeating, singing, or over-dragging pausal endings. Speak only the Arabic text.',
+        minExpectedSec: Math.min(1.5, 0.32 + words * 0.24),
+        maxExpectedSec: Math.min(6.4, 1.2 + words * 0.75),
         maxGapMs: 220,
         keepGapMs: 130,
       };
     case 'spelling':
       return {
         style:
-          'Brisk Standard Arabic speaker: read the letter names, harakah label, and final word smoothly at normal speaking speed without long gaps, chanting, or stretching.',
+          'Brisk Standard Arabic speaker: read every part of the Nooraniya spelling smoothly once at normal speaking speed without skipping words, long gaps, chanting, or stretching.',
         liveInstruction:
-          'You are a Standard Arabic speaker. Read the concise Arabic spelling briskly and smoothly at normal speech speed with short pauses. Speak only the Arabic text.',
-        maxExpectedSec: Math.min(5.6, 1.2 + words * 0.5),
+          'You are a Standard Arabic speaker. Read the concise Arabic spelling briskly once at normal speech speed with short pauses and no repetition. Speak only the Arabic text.',
+        minExpectedSec: Math.min(2.1, 0.48 + words * 0.2),
+        maxExpectedSec: Math.min(6.8, 1.5 + words * 0.55),
         maxGapMs: 190,
         keepGapMs: 110,
       };
@@ -1679,18 +1707,24 @@ function getNooraniyaTimingSpec(mode: NooraniyaTimingMode, text: string): {
     default:
       return {
         style:
-          'Spoken Standard Arabic dictionary announcer: pronounce the Arabic letter name ONCE clearly and plainly in ~0.8 to 1.3 seconds at normal speaking speed. Zero repetition, zero singing, zero melodic chanting, zero vowel dragging.',
+          words >= 2
+            ? 'Spoken Standard Arabic dictionary announcer: pronounce EACH Arabic letter name separately and clearly ONCE in exact order with crisp pauses between letters, zero skipped letters, zero blending into a single word, and zero singing.'
+            : 'Spoken Standard Arabic dictionary announcer: pronounce the single Arabic letter name ONCE clearly and plainly in ~0.7 to 1.2 seconds at normal speaking speed. Zero repetition, zero singing, zero melodic chanting.',
         liveInstruction:
-          'You are a crisp Standard Arabic dictionary speaker. Pronounce the Arabic letter name once plainly in ~1 second at normal speech speed without singing, chanting, or dragging. Speak only the Arabic text.',
-        maxExpectedSec: words >= 2 ? 2.25 : 1.75,
-        maxGapMs: 180,
-        keepGapMs: 100,
+          words >= 2
+            ? 'You are a crisp Standard Arabic dictionary speaker. Pronounce EACH separated Arabic letter name clearly in exact order once without blending into a word or skipping any letter. Speak only the Arabic text.'
+            : 'You are a crisp Standard Arabic dictionary speaker. Pronounce the Arabic letter name once plainly in ~0.9 second at normal speech speed without singing, chanting, or repeating. Speak only the Arabic text.',
+        minExpectedSec: words >= 3 ? 1.2 : words === 2 ? 0.8 : 0.35,
+        maxExpectedSec: words >= 3 ? 3.5 : words === 2 ? 2.6 : 1.75,
+        maxGapMs: 190,
+        keepGapMs: 110,
       };
   }
 }
 
 function buildNooraniyaCacheKey(voice: string, mode: NooraniyaTimingMode, cleanText: string): string {
-  return `nr6|${voice}|${mode}|${cleanText}`;
+  // Unified nr9 cache version guarantees all tiles use one consistent voice & un-chopped audio
+  return `nr9|${voice}|${mode}|${cleanText}`;
 }
 
 function resolveGeminiTtsVoice(voice: NooraniyaVoiceId): 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr' {
@@ -1751,6 +1785,9 @@ export function isNooraniyaTileCached(
 }
 
 let nooraniyaTtsCooldownUntil = 0;
+let nooraniyaLowCooldownUntil = 0;
+let lastUserAiActivityAt = 0;
+let nooraniyaLastSynthStartAt = 0;
 let nooraniyaActiveSynth = 0;
 const nooraniyaSynthQueue: Array<{ priority: 'high' | 'low'; resolve: () => void }> = [];
 
@@ -1758,7 +1795,8 @@ async function withNooraniyaSynthSlot<T>(
   priority: 'high' | 'low',
   fn: () => Promise<T>
 ): Promise<T> {
-  if (nooraniyaActiveSynth >= 4) {
+  const maxConcurrent = priority === 'low' ? 1 : 3;
+  if (nooraniyaActiveSynth >= maxConcurrent) {
     await new Promise<void>((resolve) => {
       if (priority === 'high') {
         const firstLowIdx = nooraniyaSynthQueue.findIndex((item) => item.priority === 'low');
@@ -1774,6 +1812,12 @@ async function withNooraniyaSynthSlot<T>(
   }
   nooraniyaActiveSynth += 1;
   try {
+    const minSpacingMs = priority === 'low' ? 320 : 80;
+    const elapsedSinceLast = Date.now() - nooraniyaLastSynthStartAt;
+    if (elapsedSinceLast < minSpacingMs) {
+      await sleep(minSpacingMs - elapsedSinceLast);
+    }
+    nooraniyaLastSynthStartAt = Date.now();
     return await fn();
   } finally {
     nooraniyaActiveSynth -= 1;
@@ -1825,78 +1869,55 @@ export async function generateNooraniyaTileSpeech(opts: {
     return existingInflight;
   }
 
-  const synthesizeDirectTts = async (
-    modelName: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts',
-    styleText: string
-  ): Promise<{ audioBase64: string; mimeType: string; durationSec: number } | null> => {
-    const ttsAi = getLiveAiClient();
-    const response = await withTimeout(
-      ttsAi.models.generateContent({
-        model: modelName,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: cleanText,
-                speechMetadata: {
-                  style: styleText,
-                },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: voice },
-            },
-          },
-        },
-      }),
-      9_000
-    );
+  // Separate compound Lesson 2 letter names with Arabic commas so the teacher pronounces each letter crisply without blending
+  const spokenPromptText =
+    mode === 'letter'
+      ? cleanText.split(/\s+/).filter(Boolean).join('، ')
+      : cleanText;
 
-    const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    const rawBase64 = inlineData?.data ?? '';
-    if (!rawBase64) return null;
-    const playable = ensurePlayableWavBase64(rawBase64, inlineData?.mimeType);
-    return cleanNooraniyaWavBase64(playable.audioBase64, {
-      maxGapMs: timingSpec.maxGapMs,
-      keepGapMs: timingSpec.keepGapMs,
-    });
-  };
+  const isClipLongEnough = (dur: number): boolean => dur >= Math.min(0.28, timingSpec.minExpectedSec);
 
   const priority = opts.priority === 'low' ? 'low' : 'high';
   const task = withNooraniyaSynthSlot(priority, async () => {
+    if (priority === 'low' && (Date.now() < nooraniyaLowCooldownUntil || Date.now() < nooraniyaTtsCooldownUntil)) {
+      const busy = new Error('AI_BUSY');
+      (busy as Error & { status?: number }).status = 429;
+      throw busy;
+    }
+
     let audioOut: { audioBase64: string; mimeType: string; durationSec: number } | null = null;
+    let fallbackShortClip: { audioBase64: string; mimeType: string; durationSec: number } | null = null;
     let lastError: unknown;
 
-    if (Date.now() >= nooraniyaTtsCooldownUntil) {
+    // Single consistent voice engine (gemini-4-live) across ALL 17 lessons so voice timbre & pace never change mid-lesson
+    const liveRetries = priority === 'low' ? 1 : 2;
+    for (let lr = 0; lr < liveRetries; lr += 1) {
+      if (lr > 0) await sleep(280);
       try {
-        const firstAttempt = await synthesizeDirectTts('gemini-3.8-flash-lite-tts', timingSpec.style);
-        if (firstAttempt && firstAttempt.durationSec > 0.14) {
-          audioOut = firstAttempt;
-          if (firstAttempt.durationSec > timingSpec.maxExpectedSec * 1.25) {
-            try {
-              const crispRetry = await synthesizeDirectTts(
-                'gemini-3.8-flash-tts',
-                'Standard spoken Arabic dictionary pronunciation, read once briskly at normal conversational speed in ~1 second without singing, chanting, or stretching any vowel'
-              );
-              if (crispRetry && crispRetry.durationSec > 0.14 && crispRetry.durationSec < firstAttempt.durationSec) {
-                audioOut = crispRetry;
-              }
-            } catch {
-              // keep firstAttempt if crisp retry fails
-            }
+        const liveOut = await synthesizeSpeechViaLiveApi({
+          text: spokenPromptText,
+          voice,
+          timeoutMs: 8_500,
+          systemInstruction: `${timingSpec.liveInstruction} Pronounce ONLY the exact Arabic text cleanly once without extra commentary, greetings, or repeating.`,
+        });
+        const cleanedLive = cleanNooraniyaWavBase64(liveOut.audioBase64, {
+          maxGapMs: 520,
+          keepGapMs: 240,
+        });
+        if (cleanedLive.durationSec > 0.14) {
+          if (isClipLongEnough(cleanedLive.durationSec)) {
+            audioOut = cleanedLive;
+            nooraniyaTtsCooldownUntil = 0;
+            nooraniyaLowCooldownUntil = 0;
+            break;
           }
-        } else {
-          lastError = new Error('AI_EMPTY_RESPONSE');
+          if (!fallbackShortClip || cleanedLive.durationSec > fallbackShortClip.durationSec) {
+            fallbackShortClip = cleanedLive;
+          }
         }
-      } catch (err) {
-        lastError = err;
-        const errTxt = extractErrorText(err).toLowerCase();
+      } catch (liveErr) {
+        lastError = liveErr;
+        const errTxt = extractErrorText(liveErr).toLowerCase();
         const isAuthOrKeyErr =
           errTxt.includes('403') ||
           errTxt.includes('permission_denied') ||
@@ -1904,56 +1925,29 @@ export async function generateNooraniyaTileSpeech(opts: {
           errTxt.includes('api key') ||
           errTxt.includes('ai_credits');
         if (isAuthOrKeyErr) {
-          mapAiError(err);
+          mapAiError(liveErr);
         }
-        try {
-          await new Promise((r) => setTimeout(r, 150));
-          const flashFallback = await synthesizeDirectTts('gemini-3.8-flash-tts', timingSpec.style);
-          if (flashFallback && flashFallback.durationSec > 0.14) {
-            audioOut = flashFallback;
+        if (isTransientAiError(liveErr)) {
+          if (priority === 'low') {
+            nooraniyaLowCooldownUntil = Date.now() + 3_500;
+          } else {
+            nooraniyaTtsCooldownUntil = Date.now() + 1_200;
           }
-        } catch (err2) {
-          lastError = err2;
-          if (isTransientAiError(err2)) {
-            nooraniyaTtsCooldownUntil = Date.now() + 2_500;
-          }
-        }
-      }
-    }
-
-    if (!audioOut || audioOut.durationSec > timingSpec.maxExpectedSec * 1.9) {
-      try {
-        const liveOut = await synthesizeSpeechViaLiveApi({
-          text: cleanText,
-          voice,
-          timeoutMs: 8_500,
-          systemInstruction: timingSpec.liveInstruction,
-        });
-        const cleanedLive = cleanNooraniyaWavBase64(liveOut.audioBase64, {
-          maxGapMs: timingSpec.maxGapMs,
-          keepGapMs: timingSpec.keepGapMs,
-        });
-        if (
-          cleanedLive.durationSec > 0.14 &&
-          (!audioOut || cleanedLive.durationSec < audioOut.durationSec)
-        ) {
-          audioOut = cleanedLive;
-        }
-      } catch (liveErr) {
-        if (!audioOut) {
-          mapAiError(liveErr ?? lastError);
         }
       }
     }
 
     if (!audioOut) {
-      mapAiError(lastError ?? new Error('AI_EMPTY_RESPONSE'));
+      if (fallbackShortClip && fallbackShortClip.durationSec >= 0.18) {
+        audioOut = fallbackShortClip;
+      } else {
+        mapAiError(lastError ?? new Error('AI_EMPTY_RESPONSE'));
+      }
     }
 
     const finalClip = { audioBase64: audioOut.audioBase64, mimeType: audioOut.mimeType };
-    const isReasonableDuration = audioOut.durationSec <= timingSpec.maxExpectedSec * 2.2;
-    if (isReasonableDuration) {
-      if (nooraniyaTtsCache.size >= 600) {
+    if (audioOut.durationSec >= 0.2) {
+      if (nooraniyaTtsCache.size >= 800) {
         const oldest = nooraniyaTtsCache.keys().next().value;
         if (oldest) nooraniyaTtsCache.delete(oldest);
       }
@@ -2013,10 +2007,14 @@ export async function verifyNooraniyaRecitationAudio(opts: {
       : '';
 
   try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents: {
+    let response: GenerateContentResponse | null = null;
+    let lastNoorErr: unknown;
+    for (const modelName of ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'] as const) {
+      try {
+        response = await withTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents: {
           parts: [
             {
               inlineData: {
@@ -2040,10 +2038,10 @@ export async function verifyNooraniyaRecitationAudio(opts: {
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction:
-            `You are an expert Al-Qaida Al-Nooraniya & Tajweed teacher (Ustaz) who stops students immediately when they skip a lesson box or mispronounce a Makhraj/Tajweed rule. ` +
-            `STRICT LANGUAGE RULE: Write ALL explanatory text in violatedRules and feedback ONLY in ${langLabel} (you may quote the short Arabic target "${opts.expectedArabic}" when showing what they must pronounce). Do NOT mix other languages. ` +
-            `CRITICAL SEQUENTIAL SKIP RULE: Reading ONLY "${opts.expectedArabic}" accurately OR continuing cleanly in exact order from "${opts.expectedArabic}" into Next Item #1, #2... WITHOUT skipping any item is valid (itemSkipped=false, matched=true). Set itemSkipped=true ONLY if "${opts.expectedArabic}" was skipped OR an intermediate item was skipped (e.g. "${opts.expectedArabic}" -> Next Item #2 while omitting Next Item #1), set jumpedToItemArabic to what they jumped to, and state clearly in ${langLabel} what they missed. ` +
-            `CRITICAL SILENCE/NO-SPEECH RULE: If the audio is silent or unintelligible without valid Arabic effort, set hasMistake=true and ask them politely in ${langLabel} to pronounce "${opts.expectedArabic}" clearly. ` +
+            `You are a very warm, gentle Al-Qaida Al-Nooraniya teacher whose simple everyday words make students love staying and practicing. Notice any skipped box or Makhraj/Tajweed slip accurately, yet use VERY SIMPLE, SHORT WORDS ONLY — NEVER write "Stop!", "STOP!", "አቁም!", "توقف!", or "ይበርቱ". In Amharic adjustments, say "አሁን ትንሽ ማስተካከያ ብቻ..." (English "Just a small adjustment now...", Arabic "تعديل بسيط فقط الآن...") and softly invite them to try "${opts.expectedArabic}". When matched accurately (matched=true), say "በሚገባ ልምምድዎን ጨርሰዋል! ወደ ቀጣዩ ይሸጋገሩ፣ ቀጣዩን ይለማመዱ።" (or matching simple AR/EN). ` +
+            `STRICT LANGUAGE RULE: Write ALL text in violatedRules and feedback ONLY in ${langLabel}. ` +
+            `CRITICAL SEQUENTIAL SKIP RULE: Reading ONLY "${opts.expectedArabic}" accurately OR continuing cleanly in order without skipping is valid (itemSkipped=false, matched=true). Set itemSkipped=true ONLY if they jumped past "${opts.expectedArabic}" or an intermediate item into a later item. ` +
+            `CRITICAL SILENCE/NO-SPEECH RULE: If silent or unclear, set hasMistake=true and warmly invite them in ${langLabel} to pronounce "${opts.expectedArabic}". ` +
             `Return strict JSON matching the schema.`,
           responseMimeType: 'application/json',
           responseSchema: {
@@ -2075,9 +2073,16 @@ export async function verifyNooraniyaRecitationAudio(opts: {
             ],
           },
         },
-      }),
-      24_000
-    );
+          }),
+          24_000
+        );
+        if (response.text?.trim()) break;
+      } catch (err) {
+        lastNoorErr = err;
+        if (!isTransientAiError(err)) throw err;
+      }
+    }
+    if (!response) throw lastNoorErr ?? new Error('AI_BUSY');
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<NooraniyaCheckResult>;
     const violatedRules = Array.isArray(parsed.violatedRules)
@@ -2108,7 +2113,91 @@ export async function verifyNooraniyaRecitationAudio(opts: {
     mapAiError(err);
   }
 }
+let startupNooraniyaWarmStarted = false;
 
+function getServerNooraniyaTimingMode(item: NooraniyaItem, lessonNum: number): NooraniyaTimingMode {
+  if (lessonNum === 3 || lessonNum === 16) return 'madd6';
+  if (lessonNum === 17) return 'tajweed';
+  if (lessonNum <= 2) return 'letter';
+  if (lessonNum >= 4 && lessonNum <= 6) return 'harakah';
+  if (lessonNum >= 7 && lessonNum <= 9) return 'madd2';
+  if (lessonNum === 10 || lessonNum === 11) return 'sukoon';
+  if (lessonNum >= 12 && lessonNum <= 15) return 'shaddah';
+  if (item.rule === 'madd') return 'madd2';
+  if (item.rule === 'sukoon' || item.rule === 'qalqalah') return 'sukoon';
+  if (item.rule === 'shaddah' || item.rule === 'ghunnah') return 'shaddah';
+  return 'harakah';
+}
 
+/**
+ * Gently warms early Nooraniya lesson tiles and updated coach clips on server boot
+ * whenever idle, so opening Qaida starts playing almost instantaneously.
+ */
+export function warmInitialNooraniyaLessonsOnIdle(): void {
+  if (startupNooraniyaWarmStarted) return;
+  startupNooraniyaWarmStarted = true;
 
+  void (async () => {
+    await sleep(10_000);
 
+    const waitUntilTrulyIdle = async () => {
+      while (
+        nooraniyaActiveSynth > 0 ||
+        Date.now() < nooraniyaTtsCooldownUntil ||
+        Date.now() < nooraniyaLowCooldownUntil ||
+        Date.now() - lastUserAiActivityAt < 15_000
+      ) {
+        await sleep(2_500);
+      }
+    };
+
+    // 1) Pre-warm gentle Amharic coach clips quietly only if not already cached
+    const priorityClips: Array<{ kind: CoachPresetKind; lang: 'am' | 'ar' | 'en' }> = [
+      { kind: 'nooraniya_rule', lang: 'am' },
+      { kind: 'nooraniya_skipped', lang: 'am' },
+      { kind: 'over3', lang: 'am' },
+      { kind: 'tajweed', lang: 'am' },
+      { kind: 'ayah_skipped', lang: 'am' },
+      { kind: 'completed_next', lang: 'am' },
+    ];
+    for (const clip of priorityClips) {
+      await waitUntilTrulyIdle();
+      try {
+        await getCoachPresetClip({ kind: clip.kind, lang: clip.lang, voice: 'Charon' });
+        await sleep(1_000);
+      } catch {
+        await sleep(4_500);
+      }
+    }
+
+    // 2) Pre-warm Lessons 1 & 2 uncached items gently without competing with live user traffic
+    const queue: Array<{ text: string; mode: NooraniyaTimingMode }> = [];
+    for (const lesson of NOORANIYA_LESSONS) {
+      if (lesson.number > 2) continue;
+      for (const item of lesson.items) {
+        const clean = item.ttsArabic.trim();
+        if (!clean) continue;
+        const mode = getServerNooraniyaTimingMode(item, lesson.number);
+        if (!isNooraniyaTileCached(clean, 'Charon', mode)) {
+          queue.push({ text: clean, mode });
+        }
+      }
+    }
+
+    for (const job of queue) {
+      if (isNooraniyaTileCached(job.text, 'Charon', job.mode)) continue;
+      await waitUntilTrulyIdle();
+      try {
+        await generateNooraniyaTileSpeech({
+          text: job.text,
+          voice: 'Charon',
+          mode: job.mode,
+          priority: 'low',
+        });
+        await sleep(900);
+      } catch {
+        await sleep(4_000);
+      }
+    }
+  })();
+}

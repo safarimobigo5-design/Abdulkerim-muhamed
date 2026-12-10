@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bookmark,
@@ -199,6 +198,33 @@ function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer | undefined {
   }
 }
 
+const NOORANIYA_DISK_CACHE_NAME = 'nooraniya-audio-v3';
+
+async function openNooraniyaBrowserCache(): Promise<Cache | null> {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    return await window.caches.open(NOORANIYA_DISK_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+function preDecodeIntoEntry(entry: NooraniyaAudioEntry): void {
+  if (entry.decodedBuffer || !entry.arrayBuffer) return;
+  const ctx = getNooraniyaAudioCtx();
+  if (!ctx || ctx.state !== 'running') return;
+  try {
+    void ctx
+      .decodeAudioData(entry.arrayBuffer.slice(0))
+      .then((buf) => {
+        entry.decodedBuffer = buf;
+      })
+      .catch(() => {});
+  } catch {
+    // decode lazily on play if context not yet unlocked
+  }
+}
+
 function isValidAudioBinary(buf: ArrayBuffer, mimeType: string): boolean {
   const lowerMime = (mimeType || '').toLowerCase();
   if (lowerMime.includes('text/html') || lowerMime.includes('application/json') || buf.byteLength < 100) {
@@ -226,7 +252,7 @@ export function PublicNooraniyaPage({ embedded = false }: { embedded?: boolean }
           ? 'አል-ቃዒዳ አን-ኑራኒያ — በከለር፣ በድምጽ እና ስህተት አራሚ | አል-ፈላህ'
           : 'Al-Qaida Al-Nooraniya — Colored Letters, Teacher Voice & Error Coach | Al-Falah',
     description:
-      'Learn all 17 Al-Qaida Al-Nooraniya lessons with color-coded Tajweed & Makharij letters, teacher pronunciation audio (7x–20x repeat), live voice pronunciation checker with immediate stop, and study bookmarks.',
+      'Learn all 17 Al-Qaida Al-Nooraniya lessons with color-coded Tajweed & Makharij letters, consistent teacher pronunciation audio (1x–20x repeat), warm voice mentor, and study bookmarks.',
     path: '/nooraniya',
   });
 
@@ -318,10 +344,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   { id: 'Zephyr', label_am: 'ኡስታዛ መርየም (ለስላሳ)', label_en: 'Ustaza Maryam (Gentle)', label_ar: 'الأستاذة مريم' },
 ];
 
-  // Audio & Repeat Studio (Enforce minimum 7 repeats option + sequential lesson loop)
+  // Audio & Repeat Studio (1x for full play-through without repeats, or 3x–20x drill)
   const [reciterVoice, setReciterVoice] = useState<NooraniyaVoice>('Charon');
   const [readingMode, setReadingMode] = useState<'direct' | 'spelling'>('direct');
-  const [repeatTarget, setRepeatTarget] = useState<number>(7);
+  const [repeatTarget, setRepeatTarget] = useState<number>(3);
   const [repeatScope, setRepeatScope] = useState<'item' | 'lesson_each'>('item');
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -335,9 +361,11 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   const audioRef = useRef<HTMLAudioElement | null>(typeof Audio !== 'undefined' ? new Audio() : null);
   const activeBufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const playbackSeqRef = useRef(0);
+  const loopSessionRef = useRef(0);
+  const loopTimerRef = useRef<number | null>(null);
   const playbackRef = useRef({
     isPlaying: false,
-    repeatTarget: 7,
+    repeatTarget: 3,
     currentRepeatDone: 1,
     repeatScope: 'item' as 'item' | 'lesson_each',
     playbackSpeed: 1,
@@ -348,29 +376,24 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     items: activeLesson.items,
   });
 
+  // Sync ONLY configuration/data props from React state — never overwrite active loop control flags
   useEffect(() => {
-    playbackRef.current = {
-      isPlaying,
-      repeatTarget,
-      currentRepeatDone,
-      repeatScope,
-      playbackSpeed,
-      reciterVoice,
-      readingMode,
-      lessonNumber,
-      selectedItemId: activeItem?.id ?? '',
-      items: activeLesson.items,
-    };
+    playbackRef.current.repeatTarget = repeatTarget;
+    playbackRef.current.playbackSpeed = playbackSpeed;
+    playbackRef.current.reciterVoice = reciterVoice;
+    playbackRef.current.readingMode = readingMode;
+    playbackRef.current.lessonNumber = lessonNumber;
+    playbackRef.current.items = activeLesson.items;
+    if (!playbackRef.current.isPlaying) {
+      playbackRef.current.selectedItemId = activeItem?.id ?? '';
+    }
   }, [
     activeItem?.id,
     activeLesson.items,
-    currentRepeatDone,
-    isPlaying,
     lessonNumber,
     playbackSpeed,
     readingMode,
     reciterVoice,
-    repeatScope,
     repeatTarget,
   ]);
 
@@ -410,6 +433,9 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   const coachSpeechSeqRef = useRef(0);
   const coachPresetCacheRef = useRef<Map<string, string>>(new Map());
   const coachPresetWarmingRef = useRef<Set<string>>(new Set());
+  const autoPracticeRef = useRef(false);
+  const autoResumeTimerRef = useRef<number | null>(null);
+  const startListeningRef = useRef<() => Promise<void>>(async () => {});
   const lastSkipSigRef = useRef('');
   const liveItemIdxRef = useRef(0);
   const lastCompletedNooraniyaIdRef = useRef<string | null>(null);
@@ -425,6 +451,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
 
   const stopCoachSpeech = useCallback(() => {
     coachSpeechSeqRef.current += 1;
+    if (autoResumeTimerRef.current !== null) {
+      window.clearTimeout(autoResumeTimerRef.current);
+      autoResumeTimerRef.current = null;
+    }
     if (coachAudioRef.current) {
       coachAudioRef.current.pause();
       coachAudioRef.current.onended = null;
@@ -441,9 +471,14 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
 
   const stopAudio = useCallback(() => {
     playbackSeqRef.current += 1;
+    loopSessionRef.current += 1;
+    if (loopTimerRef.current !== null) {
+      window.clearTimeout(loopTimerRef.current);
+      loopTimerRef.current = null;
+    }
+    playbackRef.current.isPlaying = false;
     setIsPlaying(false);
     setAudioLoading(false);
-    playbackRef.current.isPlaying = false;
     if (activeBufferSourceRef.current) {
       try {
         activeBufferSourceRef.current.onended = null;
@@ -469,6 +504,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   useEffect(() => {
     const cache = ttsCacheRef.current;
     return () => {
+      autoPracticeRef.current = false;
       clearLiveMonitor();
       stopAudio();
       stopCoachSpeech();
@@ -499,6 +535,19 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     return mode === 'spelling' && item.spellingArabic ? item.spellingArabic : item.ttsArabic;
   }, []);
 
+  // Unlock Web Audio silently on first pointer touch so audio starts immediately without gesture stalls
+  useEffect(() => {
+    const onFirstGesture = () => {
+      unlockNooraniyaAudioCtx();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+    };
+  }, []);
+
   const fetchOrGetTileAudioSrc = useCallback(
     async (
       ttsText: string,
@@ -512,31 +561,72 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       if (!clean) return null;
       const cacheKey = `${voice}|${timingMode}|${clean}`;
       const cached = ttsCacheRef.current.get(cacheKey);
-      if (cached) return cached;
+      if (cached) {
+        preDecodeIntoEntry(cached);
+        return cached;
+      }
 
       const existingInflight = inflightAudioFetchRef.current.get(cacheKey);
       if (existingInflight) return existingInflight;
 
       const isPrewarm = Boolean(opts?.isPrewarm);
-      const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}&mode=${encodeURIComponent(timingMode)}${isPrewarm ? '&prewarm=1' : ''}`;
+      const audioUrl = `/api/nooraniya/audio?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voice)}&mode=${encodeURIComponent(timingMode)}&v=9`;
+
       const fetchPromise = (async (): Promise<NooraniyaAudioEntry | null> => {
-        const maxAttempts = isPrewarm ? 1 : 3;
+        // 1) Instant persistent browser CacheStorage check (<5ms across reloads)
+        const browserCache = await openNooraniyaBrowserCache();
+        if (browserCache) {
+          try {
+            const diskHit = await browserCache.match(audioUrl);
+            if (diskHit) {
+              const mime = diskHit.headers.get('content-type') || 'audio/wav';
+              const arrayBuffer = await diskHit.arrayBuffer();
+              if (isValidAudioBinary(arrayBuffer, mime)) {
+                const blob = new Blob([arrayBuffer], { type: mime });
+                const objUrl = URL.createObjectURL(blob);
+                const entry: NooraniyaAudioEntry = { src: objUrl, arrayBuffer };
+                ttsCacheRef.current.set(cacheKey, entry);
+                preDecodeIntoEntry(entry);
+                return entry;
+              }
+            }
+          } catch {
+            // proceed to network
+          }
+        }
+
+        const maxAttempts = isPrewarm ? 1 : 2;
         for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
           if (attempt > 0) {
-            await new Promise((r) => window.setTimeout(r, attempt === 1 ? 260 : 650));
+            await new Promise((r) => window.setTimeout(r, 350));
           }
           const controller = new AbortController();
-          const timeoutId = window.setTimeout(() => controller.abort(), isPrewarm ? 10000 : 14000);
+          const timeoutId = window.setTimeout(() => controller.abort(), isPrewarm ? 10000 : 12000);
           try {
-            const res = await fetch(audioUrl, { signal: controller.signal });
+            const res = await fetch(audioUrl, {
+              signal: controller.signal,
+              headers: isPrewarm ? { 'x-nooraniya-prewarm': '1' } : undefined,
+            });
             if (res.ok) {
-              const mime = res.headers.get('content-type') || '';
+              const mime = res.headers.get('content-type') || 'audio/wav';
               const arrayBuffer = await res.arrayBuffer();
               if (isValidAudioBinary(arrayBuffer, mime)) {
+                if (browserCache) {
+                  void browserCache
+                    .put(
+                      audioUrl,
+                      new Response(arrayBuffer.slice(0), {
+                        status: 200,
+                        headers: { 'Content-Type': mime || 'audio/wav' },
+                      })
+                    )
+                    .catch(() => {});
+                }
                 const blob = new Blob([arrayBuffer], { type: mime || 'audio/wav' });
                 const objUrl = URL.createObjectURL(blob);
                 const entry: NooraniyaAudioEntry = { src: objUrl, arrayBuffer };
                 ttsCacheRef.current.set(cacheKey, entry);
+                preDecodeIntoEntry(entry);
                 return entry;
               }
             }
@@ -560,9 +650,21 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
             const mime = res.mimeType || 'audio/wav';
             const arrayBuffer = decodeBase64ToArrayBuffer(res.audioBase64);
             if (arrayBuffer && isValidAudioBinary(arrayBuffer, mime)) {
+              if (browserCache) {
+                void browserCache
+                  .put(
+                    audioUrl,
+                    new Response(arrayBuffer.slice(0), {
+                      status: 200,
+                      headers: { 'Content-Type': mime },
+                    })
+                  )
+                  .catch(() => {});
+              }
               const src = `data:${mime};base64,${res.audioBase64}`;
               const entry: NooraniyaAudioEntry = { src, arrayBuffer };
               ttsCacheRef.current.set(cacheKey, entry);
+              preDecodeIntoEntry(entry);
               return entry;
             }
           }
@@ -582,41 +684,51 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     []
   );
 
-  // Background pre-warm upcoming tiles around active selection so clicking any box plays immediately
+  // Fast 2-lane non-blocking pre-warm for first & surrounding tiles right when lesson opens
   useEffect(() => {
     let cancelled = false;
     const items = activeLesson.items;
     const curIdx = Math.max(0, items.findIndex((it) => it.id === selectedItemId));
-    const windowItems = items.slice(curIdx, curIdx + 3);
+    const prioritySlice = [...items.slice(curIdx, curIdx + 8), ...items.slice(0, 6)];
+    const seenIds = new Set<string>();
+    const windowItems = prioritySlice.filter((it) => {
+      if (seenIds.has(it.id)) return false;
+      seenIds.add(it.id);
+      return true;
+    });
 
-    const warmSequentially = async () => {
-      for (const item of windowItems) {
-        if (cancelled) return;
-        while (interactiveFetchCountRef.current > 0) {
+    const warmParallel = async () => {
+      let nextIdx = 0;
+      const runWorker = async () => {
+        while (!cancelled && nextIdx < windowItems.length) {
+          const item = windowItems[nextIdx];
+          nextIdx += 1;
+          while (interactiveFetchCountRef.current > 0) {
+            if (cancelled) return;
+            await new Promise((r) => window.setTimeout(r, 120));
+          }
+          const spoken = getSpokenTextForItem(item, readingMode).trim();
+          const timingMode = getTimingModeForItem(item, lessonNumber, readingMode);
+          const key = `${reciterVoice}|${timingMode}|${spoken}`;
+          if (!spoken || ttsCacheRef.current.has(key)) continue;
+          const t0 = performance.now();
+          await fetchOrGetTileAudioSrc(spoken, reciterVoice, timingMode, { isPrewarm: true });
           if (cancelled) return;
-          await new Promise((r) => window.setTimeout(r, 180));
+          const elapsed = performance.now() - t0;
+          await new Promise((r) => window.setTimeout(r, elapsed < 80 ? 25 : 120));
         }
-        const spoken = getSpokenTextForItem(item, readingMode).trim();
-        const timingMode = getTimingModeForItem(item, lessonNumber, readingMode);
-        const key = `${reciterVoice}|${timingMode}|${spoken}`;
-        if (!spoken || ttsCacheRef.current.has(key)) continue;
-        await fetchOrGetTileAudioSrc(spoken, reciterVoice, timingMode, { isPrewarm: true });
-        if (cancelled) return;
-        await new Promise((r) => window.setTimeout(r, 280));
-      }
+      };
+      await Promise.all([runWorker(), runWorker()]);
     };
 
-    const startTimer = window.setTimeout(() => {
-      void warmSequentially();
-    }, 320);
+    void warmParallel();
 
     return () => {
       cancelled = true;
-      window.clearTimeout(startTimer);
     };
   }, [activeLesson.items, fetchOrGetTileAudioSrc, getSpokenTextForItem, lessonNumber, readingMode, reciterVoice, selectedItemId]);
 
-  // Pre-warm next upcoming item during sequential lesson playback
+  // Pre-warm next 3 upcoming items in parallel during sequential lesson playback
   const prewarmUpcomingItems = useCallback(
     (currentItemId: string) => {
       if (!playbackRef.current.isPlaying || playbackRef.current.repeatScope !== 'lesson_each') {
@@ -626,10 +738,15 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         playbackRef.current;
       const idx = items.findIndex((i) => i.id === currentItemId);
       if (idx < 0) return;
-      const next = items[idx + 1];
-      if (next) {
+      for (let offset = 1; offset <= 3; offset += 1) {
+        const next = items[idx + offset];
+        if (!next) break;
+        const spoken = getSpokenTextForItem(next, curReadingMode).trim();
         const timingMode = getTimingModeForItem(next, curLesson, curReadingMode);
-        void fetchOrGetTileAudioSrc(getSpokenTextForItem(next), curVoice, timingMode, { isPrewarm: true });
+        const key = `${curVoice}|${timingMode}|${spoken}`;
+        if (spoken && !ttsCacheRef.current.has(key)) {
+          void fetchOrGetTileAudioSrc(spoken, curVoice, timingMode, { isPrewarm: true });
+        }
       }
     },
     [fetchOrGetTileAudioSrc, getSpokenTextForItem]
@@ -674,24 +791,16 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           if (broken.src.startsWith('blob:')) URL.revokeObjectURL(broken.src);
           ttsCacheRef.current.delete(cacheKey);
         }
-        const startedAt = Date.now();
-        speakBrowserFallback(spokenText, 'ar', () => {
-          if (playbackSeqRef.current !== mySeq) return;
-          const elapsed = Date.now() - startedAt;
-          if (elapsed < 180) {
-            const errMsg =
-              langRef.current === 'ar'
-                ? 'تعذر تشغيل الصوت الآن. اضغط مرة أخرى للمحاولة.'
-                : langRef.current === 'en'
-                  ? 'Could not play audio for this box. Tap the box again to retry.'
-                  : 'ድምጹ አልተጫወተም — እባክዎ ሳጥኑን ደግመው ይጫኑ።';
-            setAudioError(errMsg);
-            toast.error(errMsg);
-            stopAudio();
-            return;
-          }
-          onFinished?.();
-        });
+        // Do not switch to mismatched device OS speechSynthesis voice — ask user to tap again if offline/busy
+        const errMsg =
+          langRef.current === 'ar'
+            ? 'تعذر تشغيل الصوت الآن. اضغط مرة أخرى للمحاولة.'
+            : langRef.current === 'en'
+              ? 'Could not play audio for this box. Tap the box again to retry.'
+              : 'ድምጹ አልተጫወተም — እባክዎ ሳጥኑን ደግመው ይጫኑ።';
+        setAudioError(errMsg);
+        toast.error(errMsg);
+        stopAudio();
       };
 
       if (!entry) {
@@ -783,25 +892,32 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   );
 
   const playLoopStep = useCallback(
-    async (item: NooraniyaItem, repIndex: number, scope: 'item' | 'lesson_each') => {
-      setSelectedItemId(item.id);
-      setCurrentRepeatDone(repIndex);
+    async (item: NooraniyaItem, repIndex: number, scope: 'item' | 'lesson_each', sessionId: number) => {
+      if (loopSessionRef.current !== sessionId) return;
+      if (loopTimerRef.current !== null) {
+        window.clearTimeout(loopTimerRef.current);
+        loopTimerRef.current = null;
+      }
       playbackRef.current.isPlaying = true;
       playbackRef.current.selectedItemId = item.id;
       playbackRef.current.currentRepeatDone = repIndex;
       playbackRef.current.repeatScope = scope;
+      setSelectedItemId(item.id);
+      setCurrentRepeatDone(repIndex);
+      setRepeatScope(scope);
       setIsPlaying(true);
 
       await playSingleItemOnce(item, undefined, () => {
         const state = playbackRef.current;
-        if (!state.isPlaying) return;
+        if (!state.isPlaying || loopSessionRef.current !== sessionId) return;
 
         if (repIndex < state.repeatTarget) {
-          window.setTimeout(() => {
-            if (playbackRef.current.isPlaying) {
-              void playLoopStep(item, repIndex + 1, scope);
+          loopTimerRef.current = window.setTimeout(() => {
+            loopTimerRef.current = null;
+            if (playbackRef.current.isPlaying && loopSessionRef.current === sessionId) {
+              void playLoopStep(item, repIndex + 1, scope, sessionId);
             }
-          }, 80);
+          }, 90);
           return;
         }
 
@@ -809,11 +925,12 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           const idx = state.items.findIndex((i) => i.id === item.id);
           if (idx >= 0 && idx + 1 < state.items.length) {
             const nextItem = state.items[idx + 1];
-            window.setTimeout(() => {
-              if (playbackRef.current.isPlaying) {
-                void playLoopStep(nextItem, 1, scope);
+            loopTimerRef.current = window.setTimeout(() => {
+              loopTimerRef.current = null;
+              if (playbackRef.current.isPlaying && loopSessionRef.current === sessionId) {
+                void playLoopStep(nextItem, 1, scope, sessionId);
               }
-            }, 125);
+            }, 140);
             return;
           }
         }
@@ -827,9 +944,12 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   // Quick click on a Nooraniya box: unlocks audio synchronously & plays teacher pronunciation clearly
   const handleSelectAndSpeakBox = useCallback(
     (item: NooraniyaItem) => {
+      autoPracticeRef.current = false;
       stopAudio();
       stopCoachSpeech();
       unlockAudioElement(audioRef.current);
+      setRepeatScope('item');
+      setCurrentRepeatDone(1);
       setSelectedItemId(item.id);
       setStopAlert(null);
       setOver3Blocked(false);
@@ -839,14 +959,14 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
   );
 
   const warmCoachPresets = useCallback(async (targetLang: 'am' | 'ar' | 'en') => {
-    const kinds = ['nooraniya_rule', 'nooraniya_skipped', 'over3'] as const;
+    const kinds = ['nooraniya_rule', 'nooraniya_skipped', 'over3', 'completed_next'] as const;
     for (const kind of kinds) {
-      const key = `${targetLang}:${kind}`;
+      const key = `${targetLang}:${kind}:v3`;
       if (coachPresetCacheRef.current.has(key) || coachPresetWarmingRef.current.has(key)) continue;
       coachPresetWarmingRef.current.add(key);
       try {
         const resp = await fetch(
-          `/api/quran/coach-clip?kind=${encodeURIComponent(kind)}&lang=${encodeURIComponent(targetLang)}&voice=Charon`
+          `/api/quran/coach-clip?kind=${encodeURIComponent(kind)}&lang=${encodeURIComponent(targetLang)}&voice=Charon&v=3`
         );
         if (resp.ok) {
           const blob = await resp.blob();
@@ -862,32 +982,54 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     }
   }, []);
 
-  // Play crisp clear model correction for active (or overridden skipped) box
+  // Play crisp clear model correction for active (or overridden skipped) box & invoke onFinished when done
   const playSlowModelCorrection = useCallback(
-    (overrideItem?: NooraniyaItem) => {
+    (overrideItem?: NooraniyaItem, onFinished?: () => void) => {
       const target = overrideItem ?? activeItem;
-      if (!target) return;
+      if (!target) {
+        onFinished?.();
+        return;
+      }
       stopAudio();
       unlockAudioElement(audioRef.current);
-      void playSingleItemOnce(target, 0.95);
+      let doneCalled = false;
+      const doneSafely = () => {
+        if (doneCalled) return;
+        doneCalled = true;
+        onFinished?.();
+      };
+      void playSingleItemOnce(target, 0.95, doneSafely);
     },
     [activeItem, playSingleItemOnce, stopAudio]
   );
 
-  // Speak teacher correction strictly in the active website language, then play Arabic teacher pronunciation
+  // Speak teacher correction strictly in the active website language, then optionally play Arabic teacher pronunciation
   const speakCoachCorrection = useCallback(
-    async (spokenText: string, targetLang: 'am' | 'ar' | 'en', playModelAfter: boolean) => {
+    async (
+      spokenText: string,
+      targetLang: 'am' | 'ar' | 'en',
+      playModelAfter: boolean,
+      onFinished?: () => void
+    ) => {
       stopCoachSpeech();
       const mySeq = coachSpeechSeqRef.current;
       const clean = spokenText.trim();
       if (!clean) {
-        if (playModelAfter) playSlowModelCorrection();
+        if (playModelAfter) {
+          playSlowModelCorrection(undefined, onFinished);
+        } else {
+          onFinished?.();
+        }
         return;
       }
 
-      const proceedToModel = () => {
+      const proceedAfter = () => {
         if (coachSpeechSeqRef.current !== mySeq) return;
-        if (playModelAfter) playSlowModelCorrection();
+        if (playModelAfter) {
+          playSlowModelCorrection(undefined, onFinished);
+        } else {
+          onFinished?.();
+        }
       };
 
       try {
@@ -901,11 +1043,11 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           coachAudioRef.current = audio;
           audio.pause();
           audio.src = `data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`;
-          audio.onended = proceedToModel;
-          audio.onerror = () => speakBrowserFallback(clean, targetLang, proceedToModel);
+          audio.onended = proceedAfter;
+          audio.onerror = () => speakBrowserFallback(clean, targetLang, proceedAfter);
           await audio.play().catch(() => {
             if (coachSpeechSeqRef.current === mySeq) {
-              speakBrowserFallback(clean, targetLang, proceedToModel);
+              speakBrowserFallback(clean, targetLang, proceedAfter);
             }
           });
           return;
@@ -914,31 +1056,85 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         // fallback below
       }
       if (coachSpeechSeqRef.current !== mySeq) return;
-      speakBrowserFallback(clean, targetLang, proceedToModel);
+      speakBrowserFallback(clean, targetLang, proceedAfter);
     },
     [playSlowModelCorrection, stopCoachSpeech]
   );
 
-  // Instant male voice stop alert -> slow Arabic teacher pronunciation
+  // Play cached "በሚገባ ልምምድዎን ጨርሰዋል! ወደ ቀጣዩ ይሸጋገሩ፣ ቀጣዩን ይለማመዱ።" praise clip & invoke callback
+  const playCompletedNextClip = useCallback(
+    async (targetLang: 'am' | 'ar' | 'en', fallbackMsg: string, onFinished?: () => void) => {
+      stopCoachSpeech();
+      const mySeq = coachSpeechSeqRef.current;
+      const doneSafely = () => {
+        if (coachSpeechSeqRef.current === mySeq) {
+          onFinished?.();
+        }
+      };
+
+      const key = `${targetLang}:completed_next:v3`;
+      let clipSrc = coachPresetCacheRef.current.get(key) ?? '';
+      if (!clipSrc) {
+        try {
+          const resp = await fetch(
+            `/api/quran/coach-clip?kind=completed_next&lang=${encodeURIComponent(targetLang)}&voice=Charon&v=3`
+          );
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (blob.size > 44) {
+              clipSrc = URL.createObjectURL(blob);
+              coachPresetCacheRef.current.set(key, clipSrc);
+            }
+          }
+        } catch {
+          // fallback below
+        }
+      }
+
+      if (coachSpeechSeqRef.current !== mySeq) return;
+
+      if (clipSrc) {
+        const audio = coachAudioRef.current ?? new Audio();
+        coachAudioRef.current = audio;
+        audio.pause();
+        audio.src = clipSrc;
+        audio.playbackRate = 1.0;
+        audio.onended = doneSafely;
+        audio.onerror = () => speakBrowserFallback(fallbackMsg, targetLang, doneSafely);
+        audio.play().catch(() => {
+          if (coachSpeechSeqRef.current === mySeq) {
+            speakBrowserFallback(fallbackMsg, targetLang, doneSafely);
+          }
+        });
+        return;
+      }
+
+      void speakCoachCorrection(fallbackMsg, targetLang, false, onFinished);
+    },
+    [speakCoachCorrection, stopCoachSpeech]
+  );
+
+  // Instant gentle voice adjustment -> slow Arabic teacher pronunciation -> hands-free auto-resume
   const playInstantStopCoach = useCallback(
     async (
       presetKind: 'nooraniya_rule' | 'nooraniya_skipped' | 'over3',
       targetLang: 'am' | 'ar' | 'en',
-      overrideItem?: NooraniyaItem
+      overrideItem?: NooraniyaItem,
+      onAllFinished?: () => void
     ) => {
       stopCoachSpeech();
       const mySeq = coachSpeechSeqRef.current;
       const proceedToModel = () => {
         if (coachSpeechSeqRef.current !== mySeq) return;
-        playSlowModelCorrection(overrideItem);
+        playSlowModelCorrection(overrideItem, onAllFinished);
       };
 
-      const key = `${targetLang}:${presetKind}`;
+      const key = `${targetLang}:${presetKind}:v3`;
       let leadSrc = coachPresetCacheRef.current.get(key) ?? '';
       if (!leadSrc) {
         try {
           const resp = await fetch(
-            `/api/quran/coach-clip?kind=${encodeURIComponent(presetKind)}&lang=${encodeURIComponent(targetLang)}&voice=Charon`
+            `/api/quran/coach-clip?kind=${encodeURIComponent(presetKind)}&lang=${encodeURIComponent(targetLang)}&voice=Charon&v=3`
           );
           if (resp.ok) {
             const blob = await resp.blob();
@@ -958,7 +1154,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         coachAudioRef.current = audio;
         audio.pause();
         audio.src = leadSrc;
-        audio.playbackRate = 1.03;
+        audio.playbackRate = 1.02;
         audio.onended = proceedToModel;
         audio.onerror = proceedToModel;
         audio.play().catch(proceedToModel);
@@ -968,27 +1164,27 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       const fallbackLine =
         presetKind === 'nooraniya_skipped'
           ? targetLang === 'ar'
-            ? 'توقف! لقد تخطيت خانة الدرس.'
+            ? 'تعديل بسيط فقط الآن — لنكمل معاً من هذه الخانة.'
             : targetLang === 'en'
-              ? 'Stop! You skipped a lesson box.'
-              : 'አቁም! የትምህርት ሳጥን ዘለዋል።'
+              ? 'Just a small adjustment now — let us continue gently from this box.'
+              : 'አሁን ትንሽ ማስተካከያ ብቻ — ከዚችው ሳጥን አብረን እንቀጥል።'
           : presetKind === 'nooraniya_rule'
             ? targetLang === 'ar'
-              ? 'توقف! خطأ في النطق.'
+              ? 'تعديل بسيط فقط الآن — لنضبط معاً نطق هذا الحرف برفق.'
               : targetLang === 'en'
-                ? 'Stop! Pronunciation rule mistake.'
-                : 'አቁም! የአነባበብ ህግ ተጥሷል።'
+                ? 'Just a small adjustment now — let us gently adjust this letter together.'
+                : 'አሁን ትንሽ ማስተካከያ ብቻ — የዚህችን ፊደል ድምጽ አብረን እናስተካክል።'
             : targetLang === 'ar'
-              ? 'توقف! تجاوزت ثلاثة أخطاء.'
+              ? 'تعديل بسيط فقط الآن — لنستمع للتلاوة الصحيحة ثم نواصل معاً.'
               : targetLang === 'en'
-                ? 'Stop! More than three mistakes detected.'
-                : 'አቁም! ከሦስት በላይ ስህተት አለ።';
-      void speakCoachCorrection(fallbackLine, targetLang, true);
+                ? 'Just a small adjustment now — let us hear the right recitation and continue.'
+                : 'አሁን ትንሽ ማስተካከያ ብቻ — ትክክለኛውን አዳምጠን አብረን እንቀጥል።';
+      void speakCoachCorrection(fallbackLine, targetLang, true, onAllFinished);
     },
     [playSlowModelCorrection, speakCoachCorrection, stopCoachSpeech]
   );
 
-  // Immediate Stop Intervention: halts mic, plays "ጢርር" alert, shows what to say, speaks crisp male feedback immediately
+  // Warm Guiding Intervention: gently pauses mic, plays pleasant soft chime, speaks gentle guidance & model audio, then auto-resumes listening
   const triggerImmediateStop = useCallback(
     (opts: {
       kind: 'rule' | 'skipped' | 'over3';
@@ -998,6 +1194,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       expectedItemOverride?: NooraniyaItem;
     }) => {
       const activeLang = langRef.current;
+      const shouldResumeAfter = autoPracticeRef.current;
       listeningActiveRef.current = false;
       clearLiveMonitor();
       try {
@@ -1018,7 +1215,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
 
       playTirrAlertSound();
       if (opts.kind === 'over3') {
-        window.setTimeout(() => playOver3LimitChime(), 110);
+        window.setTimeout(() => playOver3LimitChime(), 130);
       }
 
       const targetItem = opts.expectedItemOverride ?? activeItem;
@@ -1036,67 +1233,67 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       if (opts.kind === 'rule') {
         title =
           activeLang === 'ar'
-            ? 'توقف! خطأ في النطق أو قاعدة القراءة'
+            ? 'تعديل بسيط فقط الآن — لنضبط النطق معاً'
             : activeLang === 'en'
-              ? 'STOPPED: Pronunciation / Rule Mistake!'
-              : 'ተቁሟል! የአነባበብ / የመኽረጅ ህግ ተጥሷል!';
+              ? 'Just a small adjustment now — let us polish this sound'
+              : 'አሁን ትንሽ ማስተካከያ ብቻ — አነባበቡን አብረን እናስተካክል';
         const rulesStr = rulesList.join('፣ ');
         const defaultDetail =
           activeLang === 'ar'
-            ? `تم إيقافك فوراً لمخالفة قاعدة النطق${rulesStr ? ` (${rulesStr})` : ''}. الصواب أن تقرأ: «${expectedArabic}» (${expectedPhonetic}).`
+            ? `تعديل بسيط فقط الآن${rulesStr ? ` (${rulesStr})` : ''}: «${expectedArabic}» (${expectedPhonetic}).`
             : activeLang === 'en'
-              ? `Stopped immediately for a pronunciation/Tajweed rule error${rulesStr ? ` (${rulesStr})` : ''}. Say: «${expectedArabic}» (${expectedPhonetic}).`
-              : `የአነባበብ ህግ${rulesStr ? ` (${rulesStr})` : ''} ስለተጣሰ ቆመዋል! አሁን ማለት ያለብዎት፦ «${expectedArabic}» (${expectedPhonetic}) ነው።`;
+              ? `Just a small adjustment now${rulesStr ? ` (${rulesStr})` : ''}: «${expectedArabic}» (${expectedPhonetic}).`
+              : `አሁን ትንሽ ማስተካከያ ብቻ${rulesStr ? ` (${rulesStr})` : ''} — አብረን እንበለው፦ «${expectedArabic}» (${expectedPhonetic})`;
         detail = opts.detailOverride?.trim()
           ? `${opts.detailOverride.trim()}${
               expectedArabic && !opts.detailOverride.includes(expectedArabic)
                 ? activeLang === 'ar'
-                  ? ` — اقرأ: «${expectedArabic}»`
+                  ? ` — لنجرب معاً: «${expectedArabic}»`
                   : activeLang === 'en'
-                    ? ` — Say: «${expectedArabic}»`
-                    : ` — ማለት ያለብዎት፦ «${expectedArabic}»`
+                    ? ` — Let us read: «${expectedArabic}»`
+                    : ` — አብረን እንበለው፦ «${expectedArabic}»`
                 : ''
             }`
           : defaultDetail;
       } else if (opts.kind === 'skipped') {
         title =
           activeLang === 'ar'
-            ? 'توقف! لقد تخطيت خانة الدرس'
+            ? 'تعديل بسيط فقط الآن — لنقرأ هذه الخانة معاً'
             : activeLang === 'en'
-              ? 'STOPPED: Lesson Box Skipped!'
-              : 'ተቁሟል! የትምህርት ሳጥን ዘለዋል!';
+              ? 'Just a small adjustment now — let us read this box together'
+              : 'አሁን ትንሽ ማስተካከያ ብቻ — ይህችን ሳጥን አብረን እንቅራ';
         const jumpedAr = opts.jumpedToArabic ? ` (${opts.jumpedToArabic})` : '';
         const defaultSkip =
           activeLang === 'ar'
-            ? `لقد تخطيت الخانة المطلوبة وقفزت${jumpedAr}! الواجب قراءته الآن هو: «${expectedArabic}» (${expectedPhonetic}).`
+            ? `تعديل بسيط فقط الآن${jumpedAr} — لنقرأ هذه الخانة معاً: «${expectedArabic}» (${expectedPhonetic}).`
             : activeLang === 'en'
-              ? `You skipped the current box${jumpedAr}! You need to pronounce: «${expectedArabic}» (${expectedPhonetic}).`
-              : `የአሁኑን የኑራኒያ ሳጥን ዘለው ሌላ${jumpedAr} አንብበዋል! አሁን ማለት ያለብዎት፦ «${expectedArabic}» (${expectedPhonetic}) ነው።`;
+              ? `Just a small adjustment now${jumpedAr} — let us read this box together: «${expectedArabic}» (${expectedPhonetic}).`
+              : `አሁን ትንሽ ማስተካከያ ብቻ${jumpedAr} — ይህችን ሳጥን አብረን እንበላት፦ «${expectedArabic}» (${expectedPhonetic})`;
         detail = opts.detailOverride?.trim()
           ? `${opts.detailOverride.trim()}${
               expectedArabic && !opts.detailOverride.includes(expectedArabic)
                 ? activeLang === 'ar'
-                  ? ` — اقرأ الآن: «${expectedArabic}»`
+                  ? ` — لنقرأ الآن معاً: «${expectedArabic}»`
                   : activeLang === 'en'
-                    ? ` — Say now: «${expectedArabic}»`
-                    : ` — ማለት ያለብዎት፦ «${expectedArabic}»`
+                    ? ` — Let us try now: «${expectedArabic}»`
+                    : ` — አብረን እንቅራው፦ «${expectedArabic}»`
                 : ''
             }`
           : defaultSkip;
       } else {
         title =
           activeLang === 'ar'
-            ? 'تجاوزت ٣ أخطاء! استمع للنطق الصحيح'
+            ? 'تعديل بسيط فقط الآن — لنستمع معاً بهدوء'
             : activeLang === 'en'
-              ? 'More than 3 mistakes! Listen to the teacher carefully'
-              : 'ከ3 በላይ ስህተት ተገኝቷል! ትክክለኛውን ድምጽ ያዳምጡ';
+              ? 'Just a small adjustment now — let us listen smoothly'
+              : 'አሁን ትንሽ ማስተካከያ ብቻ — ትክክለኛውን አዳምጠን እንቀጥል';
         detail =
           opts.detailOverride?.trim() ||
           (activeLang === 'ar'
-            ? `تكررت الأخطاء أكثر من ثلاث مرات. ركز واستمع ثم ردد: «${expectedArabic}» (${expectedPhonetic}).`
+            ? `تعديل بسيط فقط الآن — لنستمع للنطق الصحيح ثم نردد معاً: «${expectedArabic}» (${expectedPhonetic}).`
             : activeLang === 'en'
-              ? `Over 3 mistakes detected. Listen carefully and repeat: «${expectedArabic}» (${expectedPhonetic}).`
-              : `ከ3 በላይ ስህተት ስለተገኘ ቆመዋል። በጥሞና አዳምጠው ይህንን ይበሉ፦ «${expectedArabic}» (${expectedPhonetic})።`);
+              ? `Just a small adjustment now — let us listen to the teacher and glide into: «${expectedArabic}» (${expectedPhonetic}).`
+              : `አሁን ትንሽ ማስተካከያ ብቻ — ትክክለኛውን ድምጽ አዳምጠን አብረን እንለማመድ፦ «${expectedArabic}» (${expectedPhonetic})`);
       }
 
       setStopAlert({
@@ -1116,7 +1313,22 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
             ? 'nooraniya_skipped'
             : 'over3';
       window.setTimeout(() => {
-        void playInstantStopCoach(presetKind, activeLang, targetItem);
+        void playInstantStopCoach(presetKind, activeLang, targetItem, () => {
+          if (!shouldResumeAfter || !autoPracticeRef.current) return;
+          if (autoResumeTimerRef.current !== null) {
+            window.clearTimeout(autoResumeTimerRef.current);
+          }
+          autoResumeTimerRef.current = window.setTimeout(() => {
+            autoResumeTimerRef.current = null;
+            if (!autoPracticeRef.current || listeningActiveRef.current) return;
+            setOver3Blocked(false);
+            setStopAlert(null);
+            if (opts.kind === 'over3') {
+              setMistakeCount(0);
+            }
+            void startListeningRef.current();
+          }, 240);
+        });
       }, 140);
     },
     [activeItem, clearLiveMonitor, playInstantStopCoach]
@@ -1152,6 +1364,9 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
 
   const stopListeningAndVerify = useCallback(
     async (verifyWithAi: boolean) => {
+      if (!verifyWithAi) {
+        autoPracticeRef.current = false;
+      }
       listeningActiveRef.current = false;
       clearLiveMonitor();
       setIsListening(false);
@@ -1267,7 +1482,16 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           });
           if (!exceeded && res.feedback) {
             window.setTimeout(() => {
-              void speakCoachCorrection(res.feedback, activeLang, true);
+              void speakCoachCorrection(res.feedback, activeLang, true, () => {
+                if (autoPracticeRef.current) {
+                  autoResumeTimerRef.current = window.setTimeout(() => {
+                    autoResumeTimerRef.current = null;
+                    if (autoPracticeRef.current && !listeningActiveRef.current) {
+                      void startListeningRef.current();
+                    }
+                  }, 220);
+                }
+              });
             }, 380);
           }
         } else if (res.matched) {
@@ -1294,20 +1518,26 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           if (nextItem) {
             setSelectedItemId(nextItem.id);
           }
-          const successMsg = nextItem
-            ? activeLang === 'ar'
-              ? `أحسنت! نطق متقن. تابع الآن: «${nextItem.arabic}»`
+          const successMsg =
+            activeLang === 'ar'
+              ? 'ما شاء الله، أتممت تدريبك بنجاح! انتقل الآن وتدرّب على التالي.'
               : activeLang === 'en'
-                ? `Excellent! Continue to next box: «${nextItem.arabic}» (${nextItem.phonetic}).`
-                : `ጎሽ! በትክክል አንብበዋል። አሁን ቀጣዩን ይቅሩ፦ «${nextItem.arabic}» (${nextItem.phonetic})`
-            : res.feedback ||
-              (activeLang === 'ar'
-                ? `أحسنت! نطق متقن لـ «${activeItem.arabic}»`
-                : activeLang === 'en'
-                  ? `Excellent! Clear pronunciation for «${activeItem.arabic}».`
-                  : `ጎሽ! «${activeItem.arabic}» በትክክል አንብበዋል።`);
+                ? 'You completed your practice well! Please move on and practice the next one.'
+                : 'በሚገባ ልምምድዎን ጨርሰዋል! ወደ ቀጣዩ ይሸጋገሩ፣ ቀጣዩን ይለማመዱ።';
+          setAiCoachFeedback(successMsg);
           toast.success(successMsg);
-          void speakCoachCorrection(successMsg, activeLang, false);
+          void playCompletedNextClip(activeLang, successMsg, () => {
+            if (nextItem && autoPracticeRef.current) {
+              autoResumeTimerRef.current = window.setTimeout(() => {
+                autoResumeTimerRef.current = null;
+                if (autoPracticeRef.current && !listeningActiveRef.current) {
+                  void startListeningRef.current();
+                }
+              }, 240);
+            } else {
+              autoPracticeRef.current = false;
+            }
+          });
         }
       } catch (err) {
         setAiCoachFeedback(err instanceof Error ? err.message : 'Unable to check recitation right now.');
@@ -1324,6 +1554,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       activeLesson.title_en,
       buildOtherItemsPayload,
       clearLiveMonitor,
+      playCompletedNextClip,
       speakCoachCorrection,
       toast,
       triggerImmediateStop,
@@ -1376,6 +1607,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     }
 
     listeningActiveRef.current = true;
+    autoPracticeRef.current = true;
     setIsListening(true);
 
     const startItemIdx = Math.max(0, activeLesson.items.findIndex((it) => it.id === activeItem.id));
@@ -1389,13 +1621,13 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           ? activeLesson.title_en
           : activeLesson.title_am;
 
-    // Fast 2.2s rolling Gemini guard for immediate rule / skip stop
+    // Rolling 3.0s Gemini guard for rule/skip guidance without interrupting short tiles early
     monitorTimerRef.current = window.setInterval(async () => {
       if (!listeningActiveRef.current || liveCheckInFlightRef.current) return;
       const chunkCount = audioChunksRef.current.length;
-      if (chunkCount < 3 || chunkCount <= lastMonitorChunkCountRef.current) return;
+      if (chunkCount < 5 || chunkCount <= lastMonitorChunkCountRef.current) return;
       const snapshotBlob = new Blob([...audioChunksRef.current], { type: recorderMime });
-      if (snapshotBlob.size < 1600) return;
+      if (snapshotBlob.size < 3200) return;
 
       liveCheckInFlightRef.current = true;
       lastMonitorChunkCountRef.current = chunkCount;
@@ -1441,7 +1673,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         }
 
         if (res.itemSkipped || seqLive?.skipped) {
-          const skippedIdx = seqLive?.skippedItemIndex ?? liveItemIdxRef.current;
+          const skippedIdx =
+            seqLive?.skipped && seqLive.skippedItemIndex !== null
+              ? seqLive.skippedItemIndex
+              : startItemIdx;
           const skippedItemObj = activeLesson.items[skippedIdx];
           setMistakeCount((prev) => prev + 1);
           triggerImmediateStop({
@@ -1474,7 +1709,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
       } finally {
         liveCheckInFlightRef.current = false;
       }
-    }, 2200);
+    }, 3000);
 
     // Real-time sequential 1 -> 2 -> 3 tracker & instant skipped-box guard
     const SpeechCtor = getSpeechRecCtor();
@@ -1486,14 +1721,22 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
         rec.interimResults = true;
         rec.onresult = (ev) => {
           if (!listeningActiveRef.current || !activeItem) return;
-          let full = '';
+          let fullDisplay = '';
+          let finalOnly = '';
           for (let i = 0; i < ev.results.length; i++) {
-            full += ' ' + (ev.results[i][0]?.transcript ?? '');
+            const seg = ev.results[i][0]?.transcript ?? '';
+            fullDisplay += ' ' + seg;
+            if (ev.results[i].isFinal) {
+              finalOnly += ' ' + seg;
+            }
           }
-          const cleanTranscript = full.trim();
-          setSpokenTranscript(cleanTranscript);
+          setSpokenTranscript(fullDisplay.trim());
 
-          const seq = detectNooraniyaSequentialProgress(startItemIdx, activeLesson.items, cleanTranscript);
+          // Only advance boxes or trigger skip interventions on finalized ASR results so noisy interim syllables don't scramble progress
+          const cleanFinal = finalOnly.trim();
+          if (!cleanFinal) return;
+
+          const seq = detectNooraniyaSequentialProgress(startItemIdx, activeLesson.items, cleanFinal);
           if (seq.completedItemIds.length > 0) {
             setMatchedItemIds((prev) => {
               const merged = new Set(prev);
@@ -1528,13 +1771,43 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
               if (finishedItem && lastCompletedNooraniyaIdRef.current !== finishedItem.id) {
                 lastCompletedNooraniyaIdRef.current = finishedItem.id;
                 const activeL = langRef.current;
-                toast.success(
+                const successMsg =
                   activeL === 'ar'
-                    ? `أحسنت! أتممت «${finishedItem.arabic}» — تابع «${nextItem.arabic}»`
+                    ? 'ما شاء الله، أتممت تدريبك بنجاح! انتقل الآن وتدرّب على التالي.'
                     : activeL === 'en'
-                      ? `Well done! Completed «${finishedItem.arabic}» — continuing to «${nextItem.arabic}».`
-                      : `ጎሽ! «${finishedItem.arabic}» ተጠናቋል — አሁን «${nextItem.arabic}»ን ይቀጥሉ።`
-                );
+                      ? 'You completed your practice well! Please move on and practice the next one.'
+                      : 'በሚገባ ልምምድዎን ጨርሰዋል! ወደ ቀጣዩ ይሸጋገሩ፣ ቀጣዩን ይለማመዱ።';
+                setAiCoachFeedback(successMsg);
+                toast.success(successMsg);
+
+                // Pause briefly to play celebratory guidance, then auto-resume listening on next box
+                const shouldResume = autoPracticeRef.current;
+                listeningActiveRef.current = false;
+                clearLiveMonitor();
+                setIsListening(false);
+                try {
+                  rec.stop();
+                } catch {
+                  // ignore
+                }
+                if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+                  try {
+                    mediaRecRef.current.stream?.getTracks().forEach((tr) => tr.stop());
+                    mediaRecRef.current.stop();
+                  } catch {
+                    // ignore
+                  }
+                }
+                void playCompletedNextClip(activeL, successMsg, () => {
+                  if (shouldResume && autoPracticeRef.current) {
+                    autoResumeTimerRef.current = window.setTimeout(() => {
+                      autoResumeTimerRef.current = null;
+                      if (autoPracticeRef.current && !listeningActiveRef.current) {
+                        void startListeningRef.current();
+                      }
+                    }, 220);
+                  }
+                });
               }
             }
           }
@@ -1567,12 +1840,17 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
     buildOtherItemsPayload,
     clearLiveMonitor,
     lang,
+    playCompletedNextClip,
     stopAudio,
     stopCoachSpeech,
     toast,
     triggerImmediateStop,
     warmCoachPresets,
   ]);
+
+  useEffect(() => {
+    startListeningRef.current = startListening;
+  }, [startListening]);
 
   const handleSaveBookmark = () => {
     if (!activeItem) return;
@@ -1616,10 +1894,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
           : 'አል-ቃዒዳ አን-ኑራኒያ — በከለር፣ በድምጽ እና ስህተት አራሚ',
     subtitle:
       lang === 'ar'
-        ? '١٧ درساً كاملاً ملوناً حسب أحكام المخارج والتجويد، مع نطق صوتي متكرر ٧ مرات فأكثر، وتصحيح مباشر بالصوت عند الخطأ أو التخطي.'
+        ? '١٧ درساً كاملاً ملوناً حسب أحكام المخارج والتجويد، بصوت معلم موحد (مرة واحدة دون تكرار أو ٣ إلى ٢٠ مرة)، ومدرب نطق لطيف ومشجع.'
         : lang === 'en'
-          ? 'All 17 classic lessons color-coded by Makharij & Tajweed rules, clear Arabic teacher voice (7x–20x loops), live voice corrector with "Tirr" alert, and stop bookmarks.'
-          : '17ቱም የኑራኒያ ትምህርቶች በቀለም የተከፋፈሉ፣ ከ7 ጊዜ በላይ የሚደጋግም ግልጽ የአረብኛ መምህር ድምጽ፣ ሲሳሳቱ "ጢርር" ብሎ አስቁሞ በአማርኛ/አረብኛ የሚያስተካክል እና ያቆሙበት ምልክት።',
+          ? 'All 17 classic lessons color-coded by Makharij & Tajweed rules, one consistent teacher voice (1x without repeat or 3x–20x loops), warm encouraging mentor, and bookmarks.'
+          : '17ቱም የኑራኒያ ትምህርቶች በቀለም የተከፋፈሉ፣ አንድ ወጥና ግልጽ የአረብኛ መምህር ድምጽ (መደጋገም ለማይፈልግ ከ1x ወይም ከ3x–20x)، በፍቅር የሚያርም አጋዥ እና ያቆሙበት ምልክት።',
     backHome: lang === 'ar' ? 'الرئيسية' : lang === 'en' ? 'Home' : 'ወደ ዋና ገጽ',
     quranLink: lang === 'ar' ? 'القرآن للجميع' : lang === 'en' ? 'Quran for All' : 'ቁርዓን ለሁሉም',
     resumeTitle: lang === 'ar' ? 'علامة التوقف:' : lang === 'en' ? 'Last Study Spot:' : 'ያቆሙበት ምልክት፦',
@@ -1725,7 +2003,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                 onClick={() => {
                   setLessonNumber(bookmark.lesson_number);
                   setSelectedItemId(bookmark.item_id);
-                  setRepeatTarget(Math.max(7, bookmark.repeat_count || 7));
+                  setRepeatTarget(Math.max(1, bookmark.repeat_count || 3));
                   toast.success(L.resumeBtn);
                 }}
               >
@@ -2003,10 +2281,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                 <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-foreground">
                   <Headphones className="size-5 text-primary" />
                   {lang === 'ar'
-                    ? 'صوت المعلم والتكرار (٧+ مرات)'
+                    ? 'صوت المعلم والتكرار (١–٢٠ مرة)'
                     : lang === 'en'
-                      ? 'Teacher Voice & Repeat (7x+)'
-                      : 'የመምህር ድምጽ እና መደጋገም (ቢያንስ 7x)'}
+                      ? 'Teacher Voice & Repeat (1x–20x)'
+                      : 'የመምህር ድምጽ እና መደጋገም (1x–20x)'}
                 </h2>
                 {audioLoading && (
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
@@ -2110,14 +2388,18 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                 </div>
               </div>
 
-              {/* Repeat count selector (min 7x) & Speed */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Repeat count selector (1x full no-repeat, or 3x–20x drill) & Speed */}
+              <div className="space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    {lang === 'ar' ? 'عدد التكرار' : lang === 'en' ? 'Repeats (Min 7x)' : 'ድግግሞሽ (ቢያንስ 7x)'}
+                    {lang === 'ar'
+                      ? 'عدد التكرار (١ بدون تكرار، ٣ فأكثر)'
+                      : lang === 'en'
+                        ? 'Repeats (1x = No Repeat, 3x+)'
+                        : 'ድግግሞሽ (1x ያለ ድግግሞሽ / ከ3x ጀምሮ)'}
                   </label>
-                  <div className="grid grid-cols-4 gap-1">
-                    {[7, 10, 14, 20].map((cnt) => (
+                  <div className="grid grid-cols-6 gap-1">
+                    {[1, 3, 5, 7, 10, 20].map((cnt) => (
                       <button
                         key={cnt}
                         type="button"
@@ -2133,6 +2415,15 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                       </button>
                     ))}
                   </div>
+                  {repeatTarget === 1 && (
+                    <p className="mt-1 text-[11px] font-medium text-primary">
+                      {lang === 'ar'
+                        ? 'تم اختيار ١× — يمكنك الآن تشغيل الدرس كاملاً بالتتابع مرة واحدة دون تكرار.'
+                        : lang === 'en'
+                          ? '1x selected — click "Play Full Lesson" to listen straight through once without repeating.'
+                          : '1x ተመርጧል — «ሙሉ ትምህርቱን አጫውት»ን በመጫን ያለ ድግግሞሽ ሙሉውን ማዳመጥ ይችላሉ።'}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -2191,8 +2482,8 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                       if (!activeItem) return;
                       stopAudio();
                       unlockAudioElement(audioRef.current);
-                      setRepeatScope('item');
-                      void playLoopStep(activeItem, 1, 'item');
+                      const sessionId = ++loopSessionRef.current;
+                      void playLoopStep(activeItem, 1, 'item', sessionId);
                     }}
                   >
                     <Repeat className="size-3.5" />
@@ -2212,8 +2503,8 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                   if (!first) return;
                   stopAudio();
                   unlockAudioElement(audioRef.current);
-                  setRepeatScope('lesson_each');
-                  void playLoopStep(first, 1, 'lesson_each');
+                  const sessionId = ++loopSessionRef.current;
+                  void playLoopStep(first, 1, 'lesson_each', sessionId);
                 }}
               >
                 <Play className="size-3.5" />
@@ -2256,46 +2547,46 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                 <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-foreground">
                   <Mic className="size-5 text-primary" />
                   {lang === 'ar'
-                    ? 'المصحح الصوتي المباشر'
+                    ? 'المدرب الصوتي اللطيف'
                     : lang === 'en'
-                      ? 'Live Pronunciation Coach'
-                      : 'የቀጥታ ድምጽ ስህተት አራሚ'}
+                      ? 'Friendly Pronunciation Coach'
+                      : 'ለስላሳ የድምጽ አጋዥ እና ስህተት አራሚ'}
                 </h2>
                 <span
                   className={cn(
                     'rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums',
                     mistakeCount > 3
-                      ? 'border-destructive bg-destructive/15 text-destructive'
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-900 dark:text-amber-200'
                       : mistakeCount > 0
-                        ? 'border-amber-500/50 bg-amber-500/10 text-amber-800'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-800'
                         : 'border-emerald-600/40 bg-emerald-500/10 text-emerald-800'
                   )}
                 >
-                  {mistakeCount} / 3 {lang === 'en' ? 'mistakes' : lang === 'ar' ? 'أخطاء' : 'ስህተት'}
+                  {mistakeCount} / 3 {lang === 'en' ? 'tips' : lang === 'ar' ? 'توجيهات' : 'እርማት'}
                 </span>
               </div>
 
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {lang === 'ar'
-                  ? 'اقرأ الخانة المحددة بصوت واضح. إذا أخطأت في القاعدة أو تخطيت خانة أو تجاوزت ٣ أخطاء يصدر صوت "طيرر" ويتوقف المعلم فوراً ليصحح لك.'
+                  ? 'اقرأ الخانة المحددة بصوت هادئ وواضح. سيرافقك المعلم بلطف وتشجيع لتصحيح المخارج خطوة بخطوة حتى تحب الاستمرار.'
                   : lang === 'en'
-                    ? 'Read the selected Nooraniya box aloud. On a pronunciation rule error, skipped box, or >3 mistakes, you hear the "Tirr" beep and immediate spoken correction in your language + Arabic model.'
-                    : 'የተመረጠውን የኑራኒያ ሳጥን ድምጽዎን አውጥተው ይቅሩ። ህግ ሲጥሱ፣ ሳጥን ሲዘሉ ወይም ከ3 በላይ ሲሳሳቱ «ጢርር» ብሎ ወዲያውኑ ያስቆምዎታል፤ ማለት ያለብዎትንም በቋንቋዎ ይነግርዎታል።'}
+                    ? 'Read the selected Nooraniya box aloud comfortably. Your coach listens warmly, affirms your progress, and guides you gently whenever a letter needs polish.'
+                    : 'የተመረጠውን የኑራኒያ ሳጥን በነፃነት ይቅሩ። አጋዥዎ በትዕግሥት እያዳመጠ ጥረትዎን እያበረታታ ማስተካከያ ሲኖር በለስላሳና ማራኪ ቃላት ይመራዎታል።'}
               </p>
 
-              {/* Immediate Stop Intervention Banner */}
+              {/* Warm Guiding Intervention Banner */}
               {stopAlert && (
-                <div className="space-y-2.5 rounded-2xl border-2 border-destructive bg-destructive/10 p-3.5">
+                <div className="space-y-2.5 rounded-2xl border-2 border-amber-500/45 bg-amber-500/10 p-3.5">
                   <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="mt-0.5 size-5 shrink-0 text-destructive" />
+                    <Volume2 className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" />
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-destructive">{stopAlert.title}</p>
+                      <p className="text-sm font-bold text-amber-900 dark:text-amber-200">{stopAlert.title}</p>
                       <p className="mt-1 text-xs leading-relaxed text-foreground">{stopAlert.detail}</p>
                     </div>
                   </div>
 
                   {stopAlert.rules && stopAlert.rules.length > 0 && (
-                    <div className="rounded-lg bg-background/80 px-2.5 py-2 text-xs text-destructive">
+                    <div className="rounded-lg bg-background/85 px-2.5 py-2 text-xs text-amber-900 dark:text-amber-200">
                       {stopAlert.rules.map((r, i) => (
                         <p key={i}>• {r}</p>
                       ))}
@@ -2306,10 +2597,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                     <div className="rounded-xl border border-primary/30 bg-background p-2.5">
                       <p className="text-[11px] font-semibold text-primary">
                         {lang === 'ar'
-                          ? 'الواجب نطقه الآن:'
+                          ? 'هيا نجرب هذه الخانة معاً:'
                           : lang === 'en'
-                            ? 'Say this box now:'
-                            : 'አሁን ማለት ያለብዎት፦'}
+                            ? 'Let us practice this box together:'
+                            : 'ይህንን አብረን እንለማመድ፦'}
                       </p>
                       <p dir="rtl" className="mt-1 text-center font-arabic text-2xl font-bold text-foreground">
                         {stopAlert.expectedArabic}
@@ -2323,13 +2614,14 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" onClick={() => playSlowModelCorrection()}>
                       <Volume2 className="size-3.5" />
-                      {lang === 'ar' ? 'اسمع الصحيح ببطء' : lang === 'en' ? 'Hear Slow Teacher' : 'ትክክለኛውን በዝግታ ስማ'}
+                      {lang === 'ar' ? 'اسمع الصحيح ببطء' : lang === 'en' ? 'Hear Gentle Teacher' : 'ትክክለኛውን በዝግታ ስማ'}
                     </Button>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       onClick={() => {
+                        autoPracticeRef.current = false;
                         stopCoachSpeech();
                         setStopAlert(null);
                         setOver3Blocked(false);
@@ -2337,7 +2629,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                       }}
                     >
                       <RotateCcw className="size-3.5" />
-                      {lang === 'ar' ? 'حاول مجدداً' : lang === 'en' ? 'Try Again' : 'እንደገና ሞክር'}
+                      {lang === 'ar' ? 'جرب مرة أخرى' : lang === 'en' ? 'Try Again Smoothly' : 'በደስታ እንደገና ሞክር'}
                     </Button>
                   </div>
                 </div>
@@ -2351,15 +2643,26 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                     {L.startMic}
                   </Button>
                 ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="danger"
-                    onClick={() => void stopListeningAndVerify(true)}
-                  >
-                    <MicOff className="size-3.5" />
-                    {L.stopVerify}
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      onClick={() => void stopListeningAndVerify(true)}
+                    >
+                      <MicOff className="size-3.5" />
+                      {L.stopVerify}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void stopListeningAndVerify(false)}
+                    >
+                      <Square className="size-3.5" />
+                      {lang === 'ar' ? 'إنهاء' : lang === 'en' ? 'End' : 'ዝጋ'}
+                    </Button>
+                  </>
                 )}
 
                 <Button
@@ -2367,6 +2670,7 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    autoPracticeRef.current = false;
                     stopCoachSpeech();
                     setMistakeCount(0);
                     setMistakeNotes([]);
@@ -2385,10 +2689,10 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                 <div className="flex items-center gap-2 rounded-xl border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-900">
                   <span className="size-2.5 animate-ping rounded-full bg-emerald-600" />
                   {lang === 'ar'
-                    ? 'جارٍ الاستماع ومراقبة النطق والتخطي...'
+                    ? 'معك بكل لطف — يتابع نطقك ويشجعك...'
                     : lang === 'en'
-                      ? 'Listening live & guarding rules and skipped boxes...'
-                      : 'እያዳመጠ ነው — ስህተት ወይም መዝለል ካለ ወዲያውኑ ያስቆማል...'}
+                      ? 'Listening warmly & guiding you smoothly...'
+                      : 'በፍቅር እያዳመጠ ነው — በነፃነት ይቅሩ፣ ሲያስፈልግ በለስላሳ ቃል ይረዳዎታል...'}
                 </div>
               )}
 
@@ -2423,13 +2727,13 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
               {mistakeNotes.length > 0 && (
                 <div className="space-y-1">
                   <p className="text-[11px] font-medium text-muted-foreground">
-                    {lang === 'ar' ? 'ملاحظات الأخطاء:' : lang === 'en' ? 'Recent alerts:' : 'የተመዘገቡ ስህተቶች፦'}
+                    {lang === 'ar' ? 'ملاحظات لطيفة:' : lang === 'en' ? 'Helpful tips:' : 'የልምምድ ማስታወሻዎች፦'}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {mistakeNotes.map((n, idx) => (
                       <span
                         key={idx}
-                        className="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-[11px] text-destructive"
+                        className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
                       >
                         {n}
                       </span>
@@ -2438,14 +2742,14 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                 </div>
               )}
 
-              {/* Quick Alert Test Bar */}
+              {/* Quick Coaching Preview Bar */}
               <div className="border-t border-border pt-3">
                 <p className="mb-2 text-[11px] font-medium text-muted-foreground">
                   {lang === 'ar'
-                    ? 'اختبار سريع للتنبيه الصوتي:'
+                    ? 'تجربة صوت التوجيه اللطيف:'
                     : lang === 'en'
-                      ? 'Quick Alert Tests:'
-                      : 'ፈጣን የድምጽ አራሚ ሙከራ፦'}
+                      ? 'Preview Friendly Coach:'
+                      : 'ለስላሳውን የድምጽ አጋዥ ሞክር፦'}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -2453,14 +2757,14 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                     onClick={() => playTirrAlertSound()}
                     className="rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted"
                   >
-                    ጢርር (Beep)
+                    {lang === 'ar' ? 'نغمة لطيفة' : lang === 'en' ? 'Gentle Chime' : 'ለስላሳ ምልክት'}
                   </button>
                   <button
                     type="button"
                     onClick={() => registerMistake(activeItem?.arabic ?? 'حرف')}
                     className="rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-muted"
                   >
-                    +1 {lang === 'en' ? 'Mistake' : lang === 'ar' ? 'خطأ' : 'ስህተት'}
+                    +1 {lang === 'en' ? 'Tip' : lang === 'ar' ? 'ملاحظة' : 'ምክር'}
                   </button>
                   <button
                     type="button"
@@ -2469,16 +2773,16 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                         kind: 'rule',
                         rules: [
                           lang === 'ar'
-                            ? 'الخلط بين التفخيم والترقيق أو تقصير المد'
+                            ? 'تحسين مخرج التفخيم والترقيق أو المد'
                             : lang === 'en'
-                              ? 'Heavy/light confusion or shortened Madd'
-                              : 'ወፍራም እና ቀጭን ፊደል መቀላቀል / መድ ማሳጠር',
+                              ? 'Polishing heavy/light letter or Madd flow'
+                              : 'ወፍራም/ቀጭን ፊደል ወይም መድ ማሳመር',
                         ],
                       })
                     }
-                    className="rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-[11px] font-semibold text-destructive hover:bg-destructive/15"
+                    className="rounded-lg border border-emerald-600/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-500/15 dark:text-emerald-200"
                   >
-                    {lang === 'ar' ? 'اختبار توقف القاعدة' : lang === 'en' ? 'Test Rule Stop' : 'ህግ መጣስ ሞክር'}
+                    {lang === 'ar' ? 'تجربة توجيه النطق' : lang === 'en' ? 'Try Pronunciation Coach' : 'መልካም እርማት ሞክር'}
                   </button>
                   <button
                     type="button"
@@ -2491,20 +2795,20 @@ const NOORANIYA_VOICES: Array<{ id: NooraniyaVoice; label_am: string; label_en: 
                             : activeLesson.items[0]?.arabic,
                       })
                     }
-                    className="rounded-lg border border-amber-600/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/20"
+                    className="rounded-lg border border-amber-600/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/20 dark:text-amber-200"
                   >
-                    {lang === 'ar' ? 'اختبار توقف التخطي' : lang === 'en' ? 'Test Skip Stop' : 'መዝለል ሞክር'}
+                    {lang === 'ar' ? 'تجربة تنبيه التخطي' : lang === 'en' ? 'Try Skip Guidance' : 'መዝለል እርማት ሞክር'}
                   </button>
                 </div>
               </div>
 
               {over3Blocked && (
-                <p className="text-[11px] font-medium text-destructive">
+                <p className="text-[11px] font-medium text-amber-800 dark:text-amber-200">
                   {lang === 'ar'
-                    ? 'تم إيقاف الجلسة مؤقتاً للتصحيح.'
+                    ? 'توقفنا بلطف للاستماع معاً — اضغط «جرب مرة أخرى» متى شئت.'
                     : lang === 'en'
-                      ? 'Listening paused for guided correction.'
-                      : 'ንባቡ ለማስተካከል በጊዜያዊነት ቆሟል።'}
+                      ? 'Paused warmly to listen together — tap Try Again Smoothly whenever ready.'
+                      : 'አብረን እንድናዳምጥ ረጋ ብለናል — ሲዘጋጁ «በደስታ እንደገና ሞክር»ን ይጫኑ።'}
                 </p>
               )}
             </div>

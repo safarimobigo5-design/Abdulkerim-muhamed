@@ -567,6 +567,39 @@ function stripHamzaSuffix(w: string): string {
   return w.replace(/ء+$/g, '');
 }
 
+const NOORANIYA_LETTER_ASR_ALIASES: Record<string, string[][]> = {
+  'ا': [['ا'], ['الف'], ['اليف']],
+  'ب': [['ب'], ['با'], ['به']],
+  'ت': [['ت'], ['تا']],
+  'ث': [['ث'], ['ثا']],
+  'ج': [['ج'], ['جيم']],
+  'ح': [['ح'], ['حا']],
+  'خ': [['خ'], ['خا']],
+  'د': [['د'], ['دال']],
+  'ذ': [['ذ'], ['ذال']],
+  'ر': [['ر'], ['را']],
+  'ز': [['ز'], ['زاي'], ['زين'], ['زا']],
+  'س': [['س'], ['سين']],
+  'ش': [['ش'], ['شين']],
+  'ص': [['ص'], ['صاد']],
+  'ض': [['ض'], ['ضاد']],
+  'ط': [['ط'], ['طا']],
+  'ظ': [['ظ'], ['ظا']],
+  'ع': [['ع'], ['عين']],
+  'غ': [['غ'], ['غين']],
+  'ف': [['ف'], ['فا']],
+  'ق': [['ق'], ['قاف']],
+  'ك': [['ك'], ['كاف']],
+  'ل': [['ل'], ['لام']],
+  'م': [['م'], ['ميم']],
+  'ن': [['ن'], ['نون']],
+  'و': [['و'], ['واو']],
+  'ه': [['ه'], ['ها']],
+  'ء': [['ء'], ['همزه'], ['همزة']],
+  'لا': [['لا'], ['لام', 'الف']],
+  'ي': [['ي'], ['يا']],
+};
+
 function buildNooraniyaTokenPhrases(item: {
   arabic: string;
   ttsArabic?: string;
@@ -594,6 +627,14 @@ function buildNooraniyaTokenPhrases(item: {
     if (words.length === 1 && words[0].length >= 2) {
       const noHamza = stripHamzaSuffix(words[0]);
       if (noHamza.length >= 2) pushPhrase([noHamza]);
+    }
+  }
+
+  const trimmedArabic = normalizeArabicQuran(item.arabic);
+  const aliases = NOORANIYA_LETTER_ASR_ALIASES[trimmedArabic];
+  if (aliases) {
+    for (const a of aliases) {
+      pushPhrase(a);
     }
   }
 
@@ -688,9 +729,10 @@ export function detectNooraniyaSequentialProgress(
       }
     }
 
-    // Check if student jumped ahead to a LATER item (skipping itemIdx)
+    // Check if student jumped ahead within the next few boxes (bounded to avoid false matches on noisy ASR)
     let jumpedIdx: number | null = null;
-    for (let k = itemIdx + 1; k < items.length; k++) {
+    const maxLookahead = Math.min(items.length - 1, itemIdx + 5);
+    for (let k = itemIdx + 1; k <= maxLookahead; k++) {
       // For single-word spoken items, only flag forward skip on tokens with >= 2 chars (or exact phrase >= 2)
       const jumpConsumed = matchNooraniyaItemAt(spokenWords, s, itemPhrases[k]);
       if (jumpConsumed > 0) {
@@ -787,63 +829,49 @@ export function numberToAmharicWord(n: number): string {
 }
 
 /**
- * Plays a crisp, immediate "ጢርር!" alert trill buzzer when a recitation mistake occurs.
+ * Plays a gentle, pleasant warm chime cue when a practice hint appears (never startling).
  */
 export function playTirrAlertSound(): void {
   const ctx = getAudioCtx();
   if (!ctx) return;
   const now = ctx.currentTime;
 
-  const osc = ctx.createOscillator();
-  const lfo = ctx.createOscillator();
-  const lfoGain = ctx.createGain();
-  const mainGain = ctx.createGain();
-
-  osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(590, now);
-  osc.frequency.exponentialRampToValueAtTime(420, now + 0.24);
-
-  // Rapid trill modulation for unmistakable "ጢርር!" texture without blocking voice
-  lfo.type = 'sine';
-  lfo.frequency.setValueAtTime(30, now);
-  lfoGain.gain.setValueAtTime(75, now);
-  lfo.connect(lfoGain);
-  lfoGain.connect(osc.frequency);
-
-  mainGain.gain.setValueAtTime(0.001, now);
-  mainGain.gain.linearRampToValueAtTime(0.18, now + 0.02);
-  mainGain.gain.setValueAtTime(0.18, now + 0.18);
-  mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-
-  osc.connect(mainGain);
-  mainGain.connect(ctx.destination);
-
-  osc.start(now);
-  lfo.start(now);
-  osc.stop(now + 0.26);
-  lfo.stop(now + 0.26);
+  [523.25, 659.25].forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const start = now + idx * 0.085;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.085, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.26);
+  });
 }
 
 /**
- * Plays a short crisp warning tone when an immediate stop occurs.
+ * Plays a soft reassuring chime when pausing to listen to the model recitation.
  */
 export function playOver3LimitChime(): void {
   const ctx = getAudioCtx();
   if (!ctx) return;
   const now = ctx.currentTime;
-  [0, 0.12].forEach((offset) => {
+  [392.0, 493.88, 587.33].forEach((freq, idx) => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(460, now + offset);
-    osc.frequency.linearRampToValueAtTime(330, now + offset + 0.09);
-    gain.gain.setValueAtTime(0.001, now + offset);
-    gain.gain.linearRampToValueAtTime(0.18, now + offset + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
+    const start = now + idx * 0.095;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.08, start + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start(now + offset);
-    osc.stop(now + offset + 0.11);
+    osc.start(start);
+    osc.stop(start + 0.3);
   });
 }
 
@@ -875,10 +903,10 @@ const MALE_VOICE_HINT_RE = /\b(male|man|daniel|david|mark|alex|george|arthur|oli
 export function speakBrowserFallback(
   text: string,
   lang: 'am' | 'ar' | 'en',
-  onDone?: () => void
+  onDone?: (didSpeak: boolean) => void
 ): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    onDone?.();
+    onDone?.(false);
     return;
   }
   try {
@@ -888,11 +916,11 @@ export function speakBrowserFallback(
 
     // Never feed Amharic/Arabic text into an unrelated English system voice (causes unintelligible gibberish)
     if (lang === 'am' && matchingLangVoices.length === 0) {
-      onDone?.();
+      onDone?.(false);
       return;
     }
     if (lang === 'ar' && matchingLangVoices.length === 0) {
-      onDone?.();
+      onDone?.(false);
       return;
     }
 
@@ -912,18 +940,22 @@ export function speakBrowserFallback(
     }
 
     let finished = false;
-    const finishOnce = () => {
+    let started = false;
+    const finishOnce = (ok: boolean) => {
       if (finished) return;
       finished = true;
-      onDone?.();
+      onDone?.(ok);
     };
-    utter.onend = finishOnce;
-    utter.onerror = finishOnce;
+    utter.onstart = () => {
+      started = true;
+    };
+    utter.onend = () => finishOnce(started);
+    utter.onerror = () => finishOnce(false);
     window.speechSynthesis.speak(utter);
     // Safety guard if browser speechSynthesis drops onend event
-    window.setTimeout(finishOnce, Math.min(7000, Math.max(1800, text.length * 70)));
+    window.setTimeout(() => finishOnce(false), Math.min(7000, Math.max(1800, text.length * 70)));
   } catch {
-    onDone?.();
+    onDone?.(false);
   }
 }
 
